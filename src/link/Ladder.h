@@ -45,6 +45,9 @@ int codewordsFor(const Rung& r, double seconds);
 // burst (the OFDM short burst holds only down to about -1 dB), else the OFDM one; seconds.
 bool answerIsFloor(const Rung& r);
 double answerSeconds(const Rung& r);
+// The rung's LDPC lifting size (64 or 256) and the mother-codeword bits one sending of a codeword brings.
+int rungZ(const Rung& r);
+int rungCodedBits(const Rung& r);
 
 }  // namespace sxlink
 

@@ -17,7 +17,10 @@
 //      rendered and heard back with its end time;
 //    - 12 dB, noise only: 6 kB one way and 2 kB the other, whole and in order;
 //    - 3 dB, mid-latitude moderate fading: 2 kB;
-//    - -7 dB, noise only: 400 bytes over the floor levels.
+//    - -7 dB, noise only: 400 bytes over the floor levels;
+//    - incremental redundancy on and off, the same transfer under fading:
+//      everything arrives either way; with it, codewords are completed by
+//      increments and the transfer is no slower.
 // ============================================================================
 #include <cmath>
 #include <cstdio>
@@ -50,12 +53,13 @@ struct Pair {
     std::mt19937 rng;
     unsigned bursts;
 
-    Pair(double s, const char* prof, unsigned seed) : snr(s), now(0), rng(seed), bursts(0) {
+    Pair(double s, const char* prof, unsigned seed, bool harq = true) : snr(s), now(0), rng(seed), bursts(0) {
         sim::profileByName(prof, profile);
         for (int i = 0; i < 2; ++i) {
             sxlink::Engine::Config c;
             c.callsign = i ? "N1CALL" : "N0CALL";
             c.seed = seed + static_cast<unsigned>(i);
+            c.harq = harq;
             e[i].reset(new sxlink::Engine(c));
             std::vector<std::vector<std::uint8_t> >* g = &got[i];
             e[i]->setDeliver([g](unsigned, const std::vector<std::uint8_t>& d, bool) { g->push_back(d); });
@@ -215,6 +219,29 @@ int main() {
         for (std::size_t i = 0; i < a.size(); ++i) p.e[0]->send("N1CALL", a[i], err);
         p.run(3600);
         check(p.got[1] == a, "-7 dB, noise only: 400 bytes over the floor levels", summary(p));
+    }
+    // ---- incremental redundancy on and off
+    {
+        double t[2] = {0, 0};
+        bool whole[2] = {false, false};
+        unsigned inc = 0, done = 0, resent[2] = {0, 0};
+        for (int k = 0; k < 2; ++k) {
+            Pair p(9, "mid-moderate", 24, k == 0);
+            std::mt19937 rng(24);
+            const std::vector<std::vector<std::uint8_t> > a = datagrams(8000, 250, rng);
+            std::string err;
+            for (std::size_t i = 0; i < a.size(); ++i) p.e[0]->send("N1CALL", a[i], err);
+            p.run(1800);
+            t[k] = p.now;
+            whole[k] = p.got[1] == a;
+            resent[k] = p.e[0]->stats().slotsResent;
+            if (k == 0) inc = p.e[0]->stats().increments, done = p.e[1]->stats().incrementsDecoded;
+        }
+        char det[200];
+        std::snprintf(det, sizeof det, "with: %.0f s, %u increments sent, %u codewords completed by them; without: %.0f s, %u slots sent again", t[0], inc, done, t[1],
+                      resent[1]);
+        check(whole[0] && whole[1] && done > 0 && t[0] <= t[1] * 1.05,
+              "9 dB, moderate fading, 8 kB: with incremental redundancy codewords are completed by increments, and no slower", det);
     }
     std::printf("\n%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

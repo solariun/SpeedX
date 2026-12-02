@@ -8,7 +8,7 @@ measurements: [docs/RESULTS.md](../../docs/RESULTS.md). Strict C++11, MIT.
 | Part | Files | What |
 |---|---|---|
 | Ladder | `Ladder.h/.cpp` | the 17 rungs (F0-F4, OFDM 3-14), thresholds, burst and ACK durations |
-| Engine | `Engine.h/.cpp` | one station: queues, 116-byte slots, ACKs and selective repeat, rate, channel access — driven by the caller's clock, no threads |
+| Engine | `Engine.h/.cpp` | one station: queues, 116-byte slots, ACKs and selective repeat, incremental redundancy, rate, channel access — driven by the caller's clock, no threads |
 | Phy | `Phy.h/.cpp` | an engine's bursts as SpeedX audio and back (both demodulators) |
 | KISS | `Kiss.h/.cpp` | KISS framing; `KissTnc`: clients over TCP and a pseudo-terminal, AX.25 UI frames as broadcasts, the rest reliably to their destination |
 

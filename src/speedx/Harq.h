@@ -36,6 +36,9 @@ public:
     int received() const { return received_; }
     // Add a sending's soft values (from received()), decode.  out.ok when the CRC-32 holds.
     bool add(const std::vector<float>& soft, Codeword& out);
+    // The same in two steps: keep a sending's soft values; decode what is kept.
+    void keep(const std::vector<float>& soft);
+    bool decode(Codeword& out) const;
 
 private:
     int z_;

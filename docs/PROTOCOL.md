@@ -235,6 +235,20 @@ after OFDM data, as the same floor level's short burst after floor data. The sen
 frees every slot below `expect` and every slot the bitmap marks; the rest of the burst's
 slots go again first. A sender keeps at most 64 slots in flight.
 
+**Incremental redundancy.** Every level sends a codeword's first n bits of its rate-1/4
+mother codeword (63-64 columns of z bits, read as a circle); a data codeword's
+sequence byte is its first slot's number & 0xFF, so the same slots make the same
+codeword. When an ACK reports codewords of the last data burst missing, the next data
+burst to that station carries header flag bit 2 (`kIncrement`) and starts with all of
+them, in the same order, each from where its bits stopped (`Codeword::offset` = the bits
+sent so far); new codewords may follow when there is room and the burst stays at the
+data's rung. Increments may go up to `harqStep` (2) rungs faster at the same LDPC size
+(fewer bits: a codeword that just missed needs little more), and then no new codewords
+follow. The receiver keeps the soft values of every codeword of the last data burst
+that failed, in order; the first k codewords of an increment burst (k = how many it
+kept) are added to them and decoded, the rest are new; what still fails is kept for the
+next. After a timeout, or a change of LDPC size, the slots go again as new codewords.
+
 **Broadcasts**: a codeword holds entries [length 2 bytes, bit 15: continues in the next
 codeword][bytes]; entries never cross codewords; a datagram ends in the burst it starts
 in (the burst grows past its usual length for it, up to 63 codewords). Sent at F4 by
@@ -282,7 +296,7 @@ AX.25 destination names (base callsign). P and SLOTTIME set the channel access.
 | X1 | Channel simulator (`libspeedx-sim`) | done: the F.1487 profiles reproduce their delay and Doppler |
 | X2 | LDPC family: design tools, encoder, decoder | done: within about 1 dB of the code's thresholds |
 | X3 | HF-2750 OFDM levels 2–14 and floor levels F0–F4 | done, measured (docs/RESULTS.md) |
-| X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top (§5.2) | done; IR-HARQ in the PHY (`Harq.h`) done, in the link engine next; then the connect handshake |
+| X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ (§5.2) | done; the connect handshake next |
 | X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | to do, each measured |
 | X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | to do; other programs use the libraries |
 | X7 | This document becomes the full bit-exact specification | to do |

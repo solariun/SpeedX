@@ -40,8 +40,17 @@
 //    later, without contending (the turn passes, as in a conversation):
 //    the other station is still in its gap and hears it start.
 //
+//    Incremental redundancy: when an ACK reports codewords of the last
+//    data burst missing, the next burst to that peer (flagged
+//    speedx::kIncrement) starts with all of them, in the same order, each
+//    from where its bits stopped in its rate-1/4 mother codeword, then new
+//    codewords if there is room (the receiver knows how many it kept); the
+//    receiver adds them to the soft values it kept and decodes.  After a timeout, or when the rate
+//    moves to a level of another LDPC size, the slots go again as new
+//    codewords.
+//
 //  Header flags (speedx::Header::flags, 4 bits): bits 0-1 the kind (0
-//  data, 1 ACK, 2 broadcast); bits 2-3 reserved (0).
+//  data, 1 ACK, 2 broadcast); bit 2 speedx::kIncrement; bit 3 reserved (0).
 // ============================================================================
 #ifndef SPEEDX_LINK_ENGINE_H
 #define SPEEDX_LINK_ENGINE_H
@@ -55,6 +64,7 @@
 #include <vector>
 
 #include "Ladder.h"
+#include "speedx/Harq.h"
 #include "speedx/Ofdm.h"
 
 namespace sxlink {
@@ -86,8 +96,9 @@ struct Rx {
 struct Stats {
     Stats()
         : bursts(0), acksSent(0), acksHeard(0), timeouts(0), slotsSent(0), slotsResent(0), datagramsSent(0), datagramsIn(0), broadcastsIn(0),
-          linkFailures(0), airSeconds(0) {}
+          linkFailures(0), increments(0), incrementsDecoded(0), airSeconds(0) {}
     unsigned bursts, acksSent, acksHeard, timeouts, slotsSent, slotsResent, datagramsSent, datagramsIn, broadcastsIn, linkFailures;
+    unsigned increments, incrementsDecoded;  // codewords sent as increments; increments that completed a codeword here
     double airSeconds;
 };
 
@@ -104,7 +115,7 @@ public:
     struct Config {
         Config()
             : slotTime(0.1), persistence(128), ackGap(0.3), ackGrace(0.6), maxBurst(4.0), maxBurstAlone(8.0), window(64), maxRetries(20), broadcastRung(4),
-              startRung(4), seed(1) {}
+              startRung(4), harq(true), harqStep(2), seed(1) {}
         std::string callsign;   // required
         double slotTime;        // s (KISS SLOTTIME)
         int persistence;        // 0..255 (KISS P): p = (P + 1) / 256
@@ -116,6 +127,8 @@ public:
         int maxRetries;         // bursts without an ACK in a row before the peer's queue is dropped
         int broadcastRung;      // ladder() index for broadcasts
         int startRung;          // ladder() index before anything is known of a peer
+        bool harq;              // incremental redundancy for the codewords an ACK reports missing
+        int harqStep;           // increments go up to this many rungs faster (same LDPC size): shorter
         unsigned seed;
     };
     typedef std::function<void(unsigned from, const std::vector<std::uint8_t>& datagram, bool broadcast)> Deliver;
@@ -153,6 +166,10 @@ private:
         bool need;                       // to be sent (again)
         int sends;
     };
+    struct Group {  // one codeword of the last data burst: its slots, the mother bits sent so far, its z
+        std::vector<std::uint32_t> slots;
+        int sent, z;
+    };
     struct Peer {
         Peer()
             : hash(0), headOffset(0), nextSlot(0), reported(0), heardSnr(0), haveReported(false), haveHeard(false), margin(3), retries(0),
@@ -167,7 +184,10 @@ private:
         bool haveReported, haveHeard;
         double margin;
         int retries;
+        std::vector<Group> lastGroups;  // the last data burst's codewords
+        std::vector<Group> irPending;   // those its ACK reported missing: the next burst completes them
         // receiving
+        std::vector<speedx::SoftCodeword> stored;  // the last data burst's failed codewords (z 0: nothing kept)
         std::uint32_t expect;
         std::map<std::uint32_t, std::vector<std::uint8_t> > got;
         bool inDatagram;

@@ -22,7 +22,9 @@
 //    - deep in the noise (-9 dB): the floor levels carry it;
 //    - the rate climbs from F4 to the top at 30 dB;
 //    - broadcasts reach everyone;
-//    - a station that has gone: the queue is dropped after the retries.
+//    - a station that has gone: the queue is dropped after the retries;
+//    - incremental redundancy: increments go for the codewords an ACK
+//      reports missing, and everything still arrives whole and in order.
 // ============================================================================
 #include <cmath>
 #include <cstdio>
@@ -114,9 +116,11 @@ struct Air {
                 const sxlink::Rung& rg = sxlink::ladder()[static_cast<std::size_t>(a.tx.rung)];
                 const double hthr = rg.floor ? rg.thresholdDb - 1 : -1.5;
                 rx.burst.headerOk = u(rng) < logistic(es, hthr);
+                // (an increment completes a codeword already partly received: modelled as 3 dB more)
+                const double gain = (a.tx.header.flags & speedx::kIncrement) ? 3.0 : 0.0;
                 for (std::size_t i = 0; i < a.tx.codewords.size(); ++i) {
                     speedx::Codeword cw = a.tx.codewords[i];
-                    cw.ok = u(rng) < logistic(es, rg.thresholdDb);
+                    cw.ok = u(rng) < logistic(es + gain, rg.thresholdDb);
                     if (!cw.ok) cw.data.clear();
                     rx.burst.codewords.push_back(cw);
                 }
@@ -325,6 +329,18 @@ int main() {
         a.run(3600);
         check(a.e(0).stats().linkFailures == 1 && a.e(0).idle(), "nobody answers: after the retries the queue is dropped (link failure)",
               std::to_string(a.e(0).stats().timeouts) + " timeouts, " + std::to_string(static_cast<int>(a.now)) + " s");
+    }
+    // ---- incremental redundancy on the model (the real gain: tests/test_link_audio.cpp)
+    {
+        Air a(2, 7, 11);
+        std::mt19937 rng(11);
+        const std::vector<std::vector<std::uint8_t> > d = datagrams(30000, 280, rng, 1);
+        std::string err;
+        for (std::size_t i = 0; i < d.size(); ++i) a.e(0).send("N1CALL", d[i], err);
+        a.run(3600);
+        const sxlink::Stats st = a.e(0).stats();
+        check(sameInOrder(a.st[1].got, a.e(0).address(), d) && st.increments > 0, "7 dB: increments for the codewords reported missing; 30 kB whole and in order",
+              std::to_string(st.increments) + " increments, " + std::to_string(static_cast<int>(a.now)) + " s");
     }
     // ---- bad input
     {

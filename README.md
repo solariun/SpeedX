@@ -58,6 +58,9 @@ test (about 2 minutes). AX25Toolkit is a submodule used only by `tests/test_ax25
 ## Tools
 
 * `speedx-curve PROFILE "LEVEL|F0..F4,..." "SNR,..." BURSTS [SEED]` — throughput against SNR.
+* `link-curve PROFILE "SNR,..." BYTES "SEED,..." [STEP]` — whole transfers between two
+  stations over real SpeedX audio, incremental redundancy off, on, and on with faster
+  increments.
 * `ldpc-design`, `ldpc-curve` — the LDPC code's design and its error curves.
 
 ## Documents

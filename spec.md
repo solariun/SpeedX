@@ -7,6 +7,7 @@ with every change.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | **IR-HARQ in the link engine** (E8, P1 closed): codewords an ACK reports missing go next as increments (`kIncrement`), in order, first in the burst, by default up to 2 rungs faster at the same LDPC size; new codewords follow when the increments stay at the data's rung; the receiver keeps failed codewords' soft values (`SoftCodeword::keep`, `decode`). A codeword's sequence byte is its first slot's number. `tools/link-curve`; `test_link` 12, `test_link_audio` 5. Measured over real audio: never slower, up to 35 % faster (docs/RESULTS.md). |
 | 2026-12-02 | **Its own repository** (Gustavo: "I want speedx to be a self contained repo … I do not want to be linked to VARA, our speedx is something else and I want it fully free"): SpeedX moved out of VARA-Modem with its history summarised here; MIT licence, specification CC BY 4.0; its own FFT (`src/speedx/Fft`, `test_fft`) replaces the one it borrowed; libraries renamed libspeedx, libspeedx-link, libspeedx-sim; VARA appears only as comparison numbers (docs/RESULTS.md). Also new: **IR-HARQ in the physical layer** (`Harq.h`: `Codeword::offset`, soft values of failed codewords, the `kIncrement` header flag; `test_harq`: OFDM 64QAM 3/4 5 dB under its threshold, 18 of 18 failed codewords decoded with one increment, 12 with the same bits again). |
 | 2026-12-02 | X4 (before its own repository): short bursts for ACKs; the link layer (Ladder, Engine, Phy); the KISS TNC over TCP and a pseudo-terminal; AX25Toolkit's AX.25 over SpeedX; the OFDM receiver about 70x faster on noise. |
 | 2026-12-02 | X3b (before its own repository): floor levels F0-F4. |
@@ -23,7 +24,7 @@ with every change.
 | D5 | **Coherent OFDM with scattered pilots for the speed; coherent floor levels for the bottom** (a long coherent preamble, repetition, decision-directed estimation): measured better than non-coherent tone shifting at every SNR tried. |
 | D6 | **The link layer is a clock-driven engine** (no threads, no audio inside), so one engine runs on a radio, in a simulation of many stations, or in a test; reliability in 116-byte slots with a 12-byte ACK after each data burst; the channel shared by carrier sense, reservations and p-persistence. |
 | D7 | **AX.25 is not reimplemented**: SpeedX is a KISS TNC, and AX.25 programs (AX25Toolkit) run on it unchanged. |
-| D8 | **Incremental redundancy**: a failed codeword is sent again from where its bits stopped in the rate-1/4 mother codeword (a circle); the receiver adds the soft values. |
+| D8 | **Incremental redundancy**: a failed codeword is sent again from where its bits stopped in the rate-1/4 mother codeword (a circle); the receiver adds the soft values. Increments go up to 2 rungs faster (shorter): measured never slower, where same-rung increments were up to 20 % slower. |
 
 ## 1. Files and build
 
@@ -32,7 +33,7 @@ with every change.
 | `src/speedx/` | physical layer: Ldpc, LdpcDesign, LdpcTables, Ofdm, Floor, Harq, Fft, Common |
 | `src/link/` | link layer: Ladder, Engine, Phy, Kiss |
 | `src/sim/` | channel simulator |
-| `tools/` | speedx-curve, ldpc-design, ldpc-curve |
+| `tools/` | speedx-curve, link-curve, ldpc-design, ldpc-curve |
 | `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25 |
 | `docs/PROTOCOL.md`, `docs/RESULTS.md` | the protocol (CC BY 4.0) and the measurements |
 | `external/AX25Toolkit` | submodule, for test_ax25 only |
@@ -60,13 +61,14 @@ with every change.
 | E4 | `test_floor` 25/25, docs/RESULTS.md | F0-F4: 25 bps at −15 dB (comparison 0), 2.5-3.8x from −12.5 to 0 dB under fading |
 | E5 | `test_link` 11/11, `test_link_audio` 4/4 | 40 kB at 15 dB at 71 % of the level's rate; four stations at once all delivered; real audio at 12, 3 (fading) and −7 dB |
 | E6 | `test_kiss` 8/8, `test_ax25` 5/5 | two TNCs over TCP and pseudo-terminals; AX25Toolkit: two sessions at once, 1.5 kB each way, APRS UI to all, clean disconnects |
+| E8 | `link-curve`, 72 transfers over real audio (docs/RESULTS.md) | with IR-HARQ (increments 2 rungs faster) never slower than without, +2 % to +35 % (disturbed fading at 10 dB: 71 s against 108 s); every transfer whole and in order |
 | E7 | `test_harq` 4/4 | one increment decodes every failed codeword 5 dB under the level's threshold (OFDM 64QAM 3/4: 18/18; same bits again: 12/18); floor F4 12/12 |
 
 ## 4. Open problems
 
 | # | Problem | Next step |
 |---|---|---|
-| P1 | IR-HARQ is in the physical layer, not yet in the link engine. | Engine: increments for the codewords an ACK reports missing (next). |
+| P1 | The connect handshake (CALL / ACCEPT, session id) is not built: stations talk as soon as they hear each other. | Next in X4. |
 | P2 | The ACK gap assumes decoding the moment a burst ends; a live receiver must stream. | A streaming receiver (X6). |
 | P3 | No hidden-station protection. | Reservation carried by the receiver's ACK; measure on the model. |
 | P4 | z = 256 codewords use 93 % of their bytes for slots; floor ACKs are long (F0: 17.7 s). | Slots sized per codeword; shorter floor answers. |
@@ -75,7 +77,7 @@ with every change.
 
 ## 5. Plan
 
-X4 rest (IR-HARQ in the engine, connect handshake) → X5 profiles → X6 a live program
+X4 rest (connect handshake) → X5 profiles → X6 a live program
 and streaming receiver → X7 the bit-exact specification. Users of the libraries (in
 their own repositories): modem programs, SDR receivers (decoding), an
 AX.25 / IP / IRC stack.

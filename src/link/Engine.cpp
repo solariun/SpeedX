@@ -190,26 +190,26 @@ void Engine::deliverSlots(Peer& p) {
 
 // ---- building bursts ---------------------------------------------------------------------------
 
+// A data burst: first, when the last ACK reported codewords missing, increments for them (in their order,
+// each from where its bits stopped); then new codewords: slots to send again, then new slots.
 bool Engine::buildData(Peer& p, double now, Tx& out) {
-    const int ri = rungOf(p);
+    int ri = rungOf(p);
+    // increments may go some rungs faster (fewer bits: a codeword that just missed needs only a little more),
+    // at a rung of the same LDPC size; new codewords then wait for the next burst
+    bool faster = false;
+    if (cfg_.harq && cfg_.harqStep > 0 && !p.irPending.empty()) {
+        int up = ri;
+        for (int k = ri + 1; k < static_cast<int>(ladder().size()) && k <= ri + cfg_.harqStep; ++k)
+            if (!ladder()[static_cast<std::size_t>(k)].single && rungZ(ladder()[static_cast<std::size_t>(k)]) == p.irPending[0].z) up = k;
+        faster = up != ri;
+        ri = up;
+    }
     const Rung& r = ladder()[static_cast<std::size_t>(ri)];
     // longer bursts while no third station has been heard lately (two stations alone: fewer turnarounds)
     bool alone = true;
     for (std::map<unsigned, double>::const_iterator i = lastHeard_.begin(); i != lastHeard_.end(); ++i)
         if (i->first != p.hash && now - i->second < 60) alone = false;
     const int maxCw = codewordsFor(r, alone ? std::max(cfg_.maxBurst, cfg_.maxBurstAlone) : cfg_.maxBurst);
-    const std::size_t cap = static_cast<std::size_t>(maxCw * r.slots);
-    std::vector<std::uint32_t> chosen;
-    for (std::map<std::uint32_t, Slot>::iterator s = p.out.begin(); s != p.out.end() && chosen.size() < cap; ++s)
-        if (s->second.need) chosen.push_back(s->first);
-    std::uint32_t base = p.out.empty() ? p.nextSlot : p.out.begin()->first;
-    while (chosen.size() < cap && !p.queue.empty() && p.nextSlot - base < static_cast<std::uint32_t>(cfg_.window)) {
-        Slot s;
-        s.data = nextSlotBytes(p);
-        p.out[p.nextSlot] = s;
-        chosen.push_back(p.nextSlot++);
-    }
-    if (chosen.empty()) return false;
     out = Tx();
     out.kind = kData;
     out.peer = p.hash;
@@ -219,20 +219,76 @@ bool Engine::buildData(Peer& p, double now, Tx& out) {
     out.header.flags = kData;
     out.header.source = self_;
     out.header.destination = p.hash;
-    for (std::size_t i = 0; i < chosen.size(); i += static_cast<std::size_t>(r.slots)) {
-        speedx::Codeword cw;
-        cw.sequence = static_cast<int>(out.codewords.size());
-        for (std::size_t k = i; k < chosen.size() && k < i + static_cast<std::size_t>(r.slots); ++k) {
-            Slot& s = p.out[chosen[k]];
-            cw.data.push_back(static_cast<std::uint8_t>(chosen[k] & 0xFF));
-            cw.data.insert(cw.data.end(), s.data.begin(), s.data.end());
-            if (s.sends) ++stats_.slotsResent;
-            ++s.sends;
-            s.need = false;
-            ++stats_.slotsSent;
+    std::vector<Group> groups;
+    std::vector<std::uint32_t> chosen;
+    bool fresh = true;  // new codewords may follow (the receiver tells increments from new ones by count)
+    const int bits = rungCodedBits(r), z = rungZ(r);
+    if (cfg_.harq && !p.irPending.empty() && !r.single && z == p.irPending[0].z) {
+        out.header.flags |= speedx::kIncrement;
+        for (std::size_t g = 0; g < p.irPending.size(); ++g) {
+            Group G = p.irPending[g];
+            bool whole = static_cast<int>(out.codewords.size()) < maxCw;
+            for (std::size_t k = 0; k < G.slots.size() && whole; ++k) whole = p.out.count(G.slots[k]) != 0;
+            if (!whole) {  // (no room, or cannot be rebuilt: no new codewords after these)
+                fresh = false;
+                break;
+            }
+            speedx::Codeword cw;
+            cw.sequence = static_cast<int>(G.slots[0] & 0xFF);
+            for (std::size_t k = 0; k < G.slots.size(); ++k) {
+                Slot& s = p.out[G.slots[k]];
+                cw.data.push_back(static_cast<std::uint8_t>(G.slots[k] & 0xFF));
+                cw.data.insert(cw.data.end(), s.data.begin(), s.data.end());
+                ++s.sends;
+                s.need = false;
+                ++stats_.slotsResent;
+                ++stats_.slotsSent;
+                chosen.push_back(G.slots[k]);
+            }
+            cw.offset = G.sent;
+            G.sent += bits;
+            out.codewords.push_back(cw);
+            groups.push_back(G);
+            ++stats_.increments;
         }
-        out.codewords.push_back(cw);
     }
+    p.irPending.clear();
+    if (faster && !out.codewords.empty()) fresh = false;
+    if (fresh && static_cast<int>(out.codewords.size()) < maxCw) {
+        const std::size_t cap = static_cast<std::size_t>((maxCw - static_cast<int>(out.codewords.size())) * r.slots);
+        std::vector<std::uint32_t> pick;
+        for (std::map<std::uint32_t, Slot>::iterator s = p.out.begin(); s != p.out.end() && pick.size() < cap; ++s)
+            if (s->second.need) pick.push_back(s->first);
+        const std::uint32_t base = p.out.empty() ? p.nextSlot : p.out.begin()->first;
+        while (pick.size() < cap && !p.queue.empty() && p.nextSlot - base < static_cast<std::uint32_t>(cfg_.window)) {
+            Slot s;
+            s.data = nextSlotBytes(p);
+            p.out[p.nextSlot] = s;
+            pick.push_back(p.nextSlot++);
+        }
+        for (std::size_t i = 0; i < pick.size(); i += static_cast<std::size_t>(r.slots)) {
+            speedx::Codeword cw;
+            cw.sequence = static_cast<int>(pick[i] & 0xFF);  // (the same codeword the same bits, should it go again as an increment)
+            Group g;
+            g.sent = bits;
+            g.z = z;
+            for (std::size_t k = i; k < pick.size() && k < i + static_cast<std::size_t>(r.slots); ++k) {
+                Slot& s = p.out[pick[k]];
+                cw.data.push_back(static_cast<std::uint8_t>(pick[k] & 0xFF));
+                cw.data.insert(cw.data.end(), s.data.begin(), s.data.end());
+                if (s.sends) ++stats_.slotsResent;
+                ++s.sends;
+                s.need = false;
+                ++stats_.slotsSent;
+                g.slots.push_back(pick[k]);
+                chosen.push_back(pick[k]);
+            }
+            out.codewords.push_back(cw);
+            groups.push_back(g);
+        }
+    }
+    if (out.codewords.empty()) return false;
+    p.lastGroups = groups;
     out.duration = burstSeconds(r, static_cast<int>(out.codewords.size()));
     awaiting_ = true;
     awaitPeer_ = p.hash;
@@ -336,16 +392,50 @@ void Engine::onData(const Rx& rx, double now) {
     Peer& p = peer(b.header.source);
     p.haveHeard = true;
     p.heardSnr = b.snrDb;
-    for (std::size_t i = 0; i < b.codewords.size(); ++i) {
-        const speedx::Codeword& cw = b.codewords[i];
-        if (!cw.ok) continue;
+    auto take = [&p](const speedx::Codeword& cw) {
         for (std::size_t at = 0; at + 1 + static_cast<std::size_t>(kSlotBytes) <= cw.data.size(); at += 1 + static_cast<std::size_t>(kSlotBytes)) {
             const std::uint32_t d = (cw.data[at] - (p.expect & 0xFF)) & 0xFF;
             if (d >= 128) continue;  // (an old one again)
             const std::uint32_t abs = p.expect + d;
             if (!p.got.count(abs)) p.got[abs] = std::vector<std::uint8_t>(cw.data.begin() + static_cast<long>(at + 1), cw.data.begin() + static_cast<long>(at + 1 + kSlotBytes));
         }
+    };
+    // a burst of increments: codeword i completes the i-th codeword kept from the last data burst; what still
+    // fails is kept, in order, for the next one (z 0: nothing to add to, kept only to hold the order)
+    const bool increment = (b.header.flags & speedx::kIncrement) != 0;
+    const int ri = rungIndex(rx.floor, b.header.level);
+    const int z = ri >= 0 ? rungZ(ladder()[static_cast<std::size_t>(ri)]) : 0;
+    std::vector<speedx::SoftCodeword> kept;
+    const std::size_t increments = increment ? p.stored.size() : 0;  // (the first ones; new codewords after them)
+    for (std::size_t i = 0; i < b.codewords.size(); ++i) {
+        const speedx::Codeword& cw = b.codewords[i];
+        if (cw.ok) {  // (decoded where it was heard)
+            take(cw);
+            continue;
+        }
+        if (i < increments) {
+            if (i < p.stored.size() && p.stored[i].z() == z && z && !cw.soft.empty()) {
+                speedx::SoftCodeword s = p.stored[i];
+                s.keep(cw.soft);
+                speedx::Codeword done;
+                if (s.decode(done)) {
+                    take(done);
+                    ++stats_.incrementsDecoded;
+                    continue;
+                }
+                kept.push_back(s);
+            } else {
+                kept.push_back(speedx::SoftCodeword(0));
+            }
+        } else if (!cw.soft.empty() && z) {
+            speedx::SoftCodeword s(z);
+            s.keep(cw.soft);
+            kept.push_back(s);
+        } else {
+            kept.push_back(speedx::SoftCodeword(0));
+        }
     }
+    p.stored = kept;
     deliverSlots(p);
     std::uint64_t bitmap = 0;
     for (int i = 0; i < 64; ++i)
@@ -389,6 +479,14 @@ void Engine::onAck(const Rx& rx, double now) {
             std::map<std::uint32_t, Slot>::iterator s = p.out.find(inFlight_[i]);
             if (s != p.out.end()) s->second.need = true, ++lost;
         }
+        // the codewords of that burst still missing: completed by increments next (in their order)
+        p.irPending.clear();
+        if (cfg_.harq && lost)
+            for (std::size_t g = 0; g < p.lastGroups.size(); ++g) {
+                bool missing = false;
+                for (std::size_t k = 0; k < p.lastGroups[g].slots.size(); ++k) missing = missing || p.out.count(p.lastGroups[g].slots[k]);
+                if (missing) p.irPending.push_back(p.lastGroups[g]);
+            }
         if (lost == 0) p.margin = std::max(1.0, p.margin - 0.5);
         else p.margin = std::min(12.0, p.margin + (lost * 3 >= static_cast<int>(inFlight_.size()) ? 1.5 : 0.75));
         p.retries = 0;
@@ -441,6 +539,8 @@ void Engine::timeout(double now) {
     }
     inFlight_.clear();
     awaiting_ = false;
+    p.irPending.clear();  // (the other station may not have heard that burst: start the codewords afresh)
+    p.lastGroups.clear();
     p.margin = std::min(12.0, p.margin + 2);
     if (++p.retries > cfg_.maxRetries) {  // the link is gone: drop what was for it
         ++stats_.linkFailures;

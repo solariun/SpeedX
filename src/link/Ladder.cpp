@@ -12,6 +12,7 @@
 #include "Ladder.h"
 
 #include "speedx/Floor.h"
+#include "speedx/Ldpc.h"
 #include "speedx/Ofdm.h"
 
 namespace sxlink {
@@ -58,6 +59,17 @@ bool answerIsFloor(const Rung& r) { return r.floor; }
 double answerSeconds(const Rung& r) {
     if (answerIsFloor(r)) return speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(r.level));
     return speedx::Modulator::shortDuration();
+}
+
+int rungZ(const Rung& r) { return r.floor ? 64 : speedx::levelByNumber(r.level)->z; }
+
+int rungCodedBits(const Rung& r) {
+    if (r.floor) {
+        const speedx::FloorLevel& l = *speedx::floorLevelByNumber(r.level);
+        return speedx::LdpcCode(64).txBits(l.num, l.den);
+    }
+    const speedx::Level& l = *speedx::levelByNumber(r.level);
+    return speedx::LdpcCode(l.z).txBits(l.num, l.den);
 }
 
 }  // namespace sxlink

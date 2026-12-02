@@ -248,3 +248,27 @@ values (`SoftCodeword`), or as the same bits again (added to the first copy).
 
 (F4 is already at the mother code's rate 1/4: its increment comes round to the same
 bits, so it gains like a repeat.) The link engine does not use it yet (spec.md P1).
+
+## Incremental redundancy in the link (X4) — 2026-12-02
+
+`tools/link-curve PROFILE SNR 8000 "31,32,33"`: 8 kB one way in 250-byte datagrams
+between two link engines over real SpeedX audio and the simulator, three seeds a point,
+the mean time to deliver everything. Modes: IR-HARQ off (missing slots go again as new
+codewords); on, increments at the data's rung; on, increments up to 2 rungs faster
+(the default, `harqStep` 2). Every one of the 72 transfers arrived whole and in order.
+
+| Channel, SNR | off | increments at the same rung | increments 2 rungs faster |
+|---|---|---|---|
+| noise only, 4 dB | 66 s | 77 s (−18 %) | 65 s (+2 %) |
+| noise only, 10 dB | 34 s | 34 s | 34 s (no losses) |
+| mid-latitude moderate, 0 dB | 218 s | 218 s | 206 s (+5 %) |
+| mid-latitude moderate, 6 dB | 135 s | 141 s (−4 %) | 110 s (+19 %) |
+| mid-latitude moderate, 9 dB | 91 s | 109 s (−20 %) | 78 s (+14 %) |
+| mid-latitude moderate, 14 dB | 44 s | 46 s (−6 %) | 43 s (+2 %) |
+| mid-latitude moderate, 20 dB | 32 s | 32 s | 29 s (+11 %) |
+| mid-latitude disturbed, 10 dB | 108 s | 94 s (+13 %) | 71 s (+35 %) |
+
+(+: faster than off.) Increments at the same rung cost as much air as sending the slots
+again, so they gain only where a plain resend would fail too, and they keep new data
+waiting; sent faster they are shorter, and of the 332 sent faster, 307 completed their
+codeword (the others went again). Faster increments are the default.
