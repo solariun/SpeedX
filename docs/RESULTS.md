@@ -1,0 +1,250 @@
+# SpeedX — measurements
+
+Everything here is measured with the channel simulator (`src/sim`, checked by
+`tests/test_sim.cpp`) and the tools named; nothing is estimated.
+
+## Comparison numbers: VARA HF — 2026-12-01
+
+Numbers only, for reference: VARA HF measured through this same simulator with an
+independent re-implementation of its published behaviour, kept outside this repository
+(no part of it is in SpeedX). Frames of random bytes, through the channel (SNR in
+2.5 kHz, receive filter 300–2900 Hz, offset ±5 Hz at random); 16 frames a point. Figures: **net bits per
+second while sending** (the level's payload over the frame's air time, times the share
+decoded; no ACKs or turnarounds), and in brackets the share decoded when not all were.
+The top levels on the noise-only channel were measured again with a 100–2950 Hz filter
+(the 2750 Hz levels use carriers from 140 Hz; a 300 Hz filter cuts them).
+
+Reading it: the **best** row is what an ideal choice of level would give at each SNR.
+VARA HF's published top rate is 8,489 bps (2750 Hz level 17); the re-implementation loses 6–44 %
+of the 32QAM frames even at 25–30 dB, so above about 20 dB these numbers understate
+the real VARA program — SpeedX is measured against the published figure there.
+
+### Noise only (AWGN)
+
+| Level | -5 dB | 0 dB | 5 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|
+| 500:2 | 36 | 36 | 36 | 36 | 36 | 36 | 36 | 36 |
+| 2300:4 | 169 | 169 | 169 | 169 | 169 | 169 | 169 | 169 |
+| 2300:8 | 0 | 718 | 718 | 718 | 718 | 718 | 718 | 718 |
+| 2300:12 | 0 | 0 | 0 | 3213 | 3213 | 3213 | 3213 | 3213 |
+| 2300:14 | 0 | 0 | 0 | 301 (6 %) | 4522 (94 %) | 4823 | 4823 | 4823 |
+| 2300:16 | 0 | 0 | 0 | 0 | 0 | 6163 (88 %) | 6163 (88 %) | 6603 (94 %) |
+| 2750:11 | 0 | 0 | 1661 (69 %) | 2416 | 2416 | 2416 | 2416 | 2416 |
+| 2750:15 | 0 | 0 | 0 | 0 | 5447 (94 %) | 5810 | 5810 | 5810 |
+| 2750:17 | 0 | 0 | 0 | 0 | 0 | 4772 (56 %) | 5302 (62 %) | 6362 (75 %) |
+| **best** | 169 (2300:4) | 718 (2300:8) | 1661 (2750:11) | 3213 (2300:12) | 5447 (2750:15) | 6163 (2300:16) | 6163 (2300:16) | 6603 (2300:16) |
+
+### ITU-R F.1487 mid-latitude moderate (1 ms, 0.5 Hz)
+
+| Level | -5 dB | 0 dB | 5 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|
+| 500:2 | 36 | 36 | 36 | 36 | 36 | 36 | 36 | 36 |
+| 2300:4 | 53 (31 %) | 169 | 169 | 169 | 169 | 169 | 169 | 169 |
+| 2300:8 | 0 | 180 (25 %) | 673 (94 %) | 718 | 718 | 718 | 718 | 718 |
+| 2300:12 | 0 | 0 | 0 | 803 (25 %) | 3213 | 3213 | 3213 | 3213 |
+| 2300:14 | 0 | 0 | 0 | 0 | 904 (19 %) | 3316 (69 %) | 4823 | 4823 |
+| 2300:16 | 0 | 0 | 0 | 0 | 0 | 1321 (19 %) | 2641 (38 %) | 3962 (56 %) |
+| 2750:11 | 0 | 0 | 151 (6 %) | 1963 (81 %) | 2416 | 2416 | 2416 | 2416 |
+| 2750:15 | 0 | 0 | 0 | 0 | 726 (12 %) | 2179 (38 %) | 4720 (81 %) | 4720 (81 %) |
+| 2750:17 | 0 | 0 | 0 | 0 | 0 | 0 | 3711 (44 %) | 3711 (44 %) |
+| **best** | 53 (2300:4) | 180 (2300:8) | 673 (2300:8) | 1963 (2750:11) | 3213 (2300:12) | 3316 (2300:14) | 4823 (2300:14) | 4823 (2300:14) |
+
+## SpeedX's code (X2) — 2026-12-01
+
+Our LDPC family (src/speedx, docs/PROTOCOL.md §4) against a turbo code of VARA's
+structure (for reference: measured outside this repository, 1,000 frames / 50 errors,
+8 iterations of max-log BCJR), both at 4,096 information bits, BPSK over AWGN, Eb/N0 in
+dB at which no more than the stated share of frames is lost (0.25 dB steps;
+`tools/ldpc-curve`, 3,000 frames / 60 errors a point). Threshold: the protograph's, by
+EXIT analysis.
+
+| Rate | Threshold | 10 % lost: LDPC / turbo | 1 %: LDPC / turbo | 0.2 %: LDPC / turbo |
+|---|---|---|---|---|
+| 1/4 | −0.65 | 0.00 / — | 0.25 / — | 0.75 / — |
+| 1/3 | −0.37 | 0.25 / 0.50 | 0.50 / 0.75 | 1.00 / 1.00 |
+| 1/2 | 0.28 | 0.75 / 1.25 | 1.00 / 1.25 | 1.50 / 1.50 |
+| 2/3 | 1.13 | 1.75 / 2.00 | 2.25 / 2.25 | 2.50 / 2.25 |
+| 3/4 | 1.51 | 2.25 / — | 2.75 / — | 3.00 / — |
+| 4/5 | 2.13 | 2.50 / 3.00 | 3.00 / 3.25 | 3.50 / 4.00 |
+| 5/6 | 2.13 | 3.00 / 3.25 | 3.00 / 3.75 | 3.50 / 4.25 |
+| 8/9 | 3.22 | 3.75 / — | 3.75 / — | 4.00 / — |
+
+The LDPC code ties or beats the turbo code everywhere except 2/3 at 0.2 % (0.25 dB
+behind); at the losses a modem with incremental redundancy works at (about 10 %) it is
+0.25-0.5 dB ahead at every rate, and it adds rates 1/4, 3/4 and 8/9 and resends that
+are only extra parity. Gap to the threshold at 1 %: 0.5-0.9 dB for 1/4, 1/3, 1/2, 4/5,
+5/6, 8/9; 1.1 and 1.25 dB for 2/3 and 3/4. **SpeedX uses the LDPC code at every level.**
+
+How it got there (each step measured): min-sum decoding left the low rates short
+(rate 1/4 decoded 6 of 20 frames 1.5 dB above threshold), fixed by exact sum-product
+with up to 100 iterations; an error floor of wrong codewords (9 in 3,000 frames at rate
+1/2, 2 dB) came from information columns on only 2-3 rows, not from short cycles
+(lifting against 6-cycles changed nothing): each information column now reaches 4 rows
+by rate 1/2, and of five families designed with different seeds the best (seed 11) was
+kept - no failure in 3,000 frames at rate 1/2, 2 dB.
+
+## SpeedX HF-2750 against VARA HF (X3) — 2026-12-01
+
+`tools/speedx-curve`: bursts of about 3 s of random bytes through the same channels as
+the comparison numbers (receive filter 100-2950 Hz, offset +-5 Hz), 8 bursts a point; net
+bits per second while sending (data delivered / air time), the best level at each
+SNR. VARA: the baseline above (our implementation).
+
+### Noise only (AWGN)
+
+| SNR (2.5 kHz) | VARA HF best | SpeedX best | SpeedX / VARA |
+|---|---|---|---|
+| -5 dB | 169 (2300:4) | 0 (level 9) | 0.00x |
+| 0 dB | 718 (2300:8) | 391 (level 2) | 0.54x |
+| 5 dB | 1661 (2750:11) | 2020 (level 5) | 1.22x |
+| 10 dB | 3213 (2300:12) | 4040 (level 8) | 1.26x |
+| 15 dB | 5447 (2750:15) | 6678 (level 10) | 1.23x |
+| 20 dB | 6163 (2300:16) | 9249 (level 12) | 1.50x |
+| 25 dB | 6163 (2300:16) | 13022 (level 14) | 2.11x |
+| 30 dB | 6603 (2300:16) | 13022 (level 14) | 1.97x |
+
+### ITU-R F.1487 mid-latitude moderate
+
+| SNR (2.5 kHz) | VARA HF best | SpeedX best | SpeedX / VARA |
+|---|---|---|---|
+| -5 dB | 53 (2300:4) | 0 (level 9) | 0.00x |
+| 0 dB | 180 (2300:8) | 196 (level 2) | 1.09x |
+| 5 dB | 673 (2300:8) | 572 (level 3) | 0.85x |
+| 10 dB | 1963 (2750:11) | 1829 (level 5) | 0.93x |
+| 15 dB | 3213 (2300:12) | 3061 (level 7) | 0.95x |
+| 20 dB | 3316 (2300:14) | 5189 (level 11) | 1.56x |
+| 25 dB | 4823 (2300:14) | 6111 (level 12) | 1.27x |
+| 30 dB | 4823 (2300:14) | 7257 (level 13) | 1.50x |
+
+**Where SpeedX stands:** ahead on a clean channel from 5 dB up (1.2-2.1x) and under
+fading from 20 dB up (1.3-1.6x); level with VARA at 0 dB under fading; behind at 5-15
+dB under fading (0.85-0.95x, within the spread of 8 bursts a point) and at 0 dB and
+below on a clean channel, where VARA's tone-shift levels still work. Next: the robust
+floor level (tone-shift, our seeds) and the channel estimate under fading.
+
+How the receiver got there (each found by tracing which stage lost each burst): the
+FFT window's phase correction had the wrong sign (hidden while the window started
+only 16 samples early); timing on P2's strongest path let an earlier echo's next
+symbol in (the window now starts half a cyclic prefix early); out-of-band noise and
+rounding dust in silence misled the detector (band-limited analytic signal, an energy
+gate, P2's normalised correlation >= 0.45); smoothing the channel across carriers
+biased it under fading (replaced by delay-domain denoising with a noise-set
+threshold); levels too far apart (QPSK 1/3, QPSK 2/3 and 16QAM 2/3 added: 13 levels).
+
+## SpeedX floor levels against VARA HF (X3b) — 2026-12-02
+
+`tools/speedx-curve PROFILE "F0,...,F4" SNRS 12 SEED`: floor bursts (src/speedx/Floor.h)
+of as many codewords as fit in 6 s (at least one; F0-F2 always carry one), through the
+same simulator as the comparison numbers (receive filter 100-2950 Hz, offset +-5 Hz); 12
+bursts a point (48 codewords for F4). VARA HF's comparison numbers below -5 dB measured
+the same way (16 frames a point, same filter). Net rate while sending.
+
+| Floor level | Cells | Code | One burst | Net rate |
+|---|---|---|---|---|
+| F0 | BPSK | 1/4 LDPC, each bit 12 times (1/48) | 28.0 s, 1 codeword | 33 bps |
+| F1 | BPSK | 1/4, 6 times (1/24) | 14.3 s, 1 codeword | 65 bps |
+| F2 | BPSK | 1/4, 4 times (1/16) | 9.6 s, 1 codeword | 97 bps |
+| F3 | BPSK | 1/4, 1.5 times (1/6) | 4.2 s a codeword | 229-255 bps |
+| F4 | QPSK | 1/4 | 5.2 s, 4 codewords | 745 bps |
+
+### Noise only (AWGN)
+
+| SNR (2.5 kHz) | VARA HF best | SpeedX best | SpeedX / VARA |
+|---|---|---|---|
+| -17.5 dB | 0 | 0 | — |
+| -15 dB | 0 | 25 (F0, 75 %) | ahead |
+| -12.5 dB | 18 (500:2, 50 %) | 60 (F1, 92 %) | 3.3x |
+| -10 dB | 36 (500:2) | 97 (F2) | 2.7x |
+| -7.5 dB | 84 (2300:4, 50 %) | 115 (F3, 50 %) | 1.37x |
+| -5 dB | 169 (2300:4) | 229 (F3) | 1.36x |
+| -2.5 dB | 169 (2300:4) | 636 (F4, 85 %) | 3.8x |
+| 0 dB | 718 (2300:8) | 745 (F4) | 1.04x |
+
+### ITU-R F.1487 mid-latitude moderate
+
+| SNR (2.5 kHz) | VARA HF best | SpeedX best | SpeedX / VARA |
+|---|---|---|---|
+| -17.5 dB | 0 | 0 | — |
+| -15 dB | 0 | 0 | — |
+| -12.5 dB | 5 (500:2, 12 %) | 19 (F0, 58 %) | 3.8x |
+| -10 dB | 27 (500:2, 75 %) | 73 (F2, 75 %) | 2.7x |
+| -7.5 dB | 36 (500:2) | 89 (F2, 92 %) | 2.5x |
+| -5 dB | 84 (2300:4, 50 %) | 210 (F3, 92 %) | 2.5x |
+| -2.5 dB | 148 (2300:4, 88 %) | 229 (F3) | 1.55x |
+| 0 dB | 180 (2300:8, 25 %) | 543 (F4, 73 %) | 3.0x |
+| 5 dB | 673 (2300:8) | 745 (F4) | 1.11x (the OFDM levels gave 572) |
+
+**Where SpeedX stands now** (with the X3 OFDM table above): ahead of VARA HF at every
+SNR measured on a clean channel from -15 dB up, and under fading from -12.5 to 5 dB and
+from 20 dB up. Still open: 10 and 15 dB under fading (0.93x and 0.95x, 8 bursts a point
+— within the spread) and -15 dB under fading (neither delivers). Caveat: floor bursts
+last 4-28 s, VARA's floor frames are shorter; a lost burst costs more time (the link
+layer, X4, decides when to use which).
+
+How the floor got there (each step measured):
+1. **Coherent BPSK, not MFSK.** At -5 dB the BICM capacity of non-coherent 16-FSK in
+   three groups is about 300 bps on a clean channel; coherent BPSK on the 54 OFDM
+   carriers has about 570 — if the channel can be estimated, which the rest is about.
+2. **A long preamble found by coherent combining.** One known symbol sent 16-40 times
+   with a ±1 sign pattern (which tells the level), correlated through one large FFT at
+   nine offsets 12.5 Hz apart, the correlations a symbol apart added coherently over
+   eleven residual offsets 1.25 Hz apart: every burst found at -12.5 dB under fading,
+   none in 10 s of noise.
+3. **The header spread over the burst.** In the first second of the burst it was lost
+   in fades (F1 at -10 dB under fading: 3 headers of 6); spread evenly over the first
+   codeword's span: 5 of 6.
+4. **Decision-directed channel estimation.** After a first LDPC pass, every cell
+   becomes a (soft) pilot from the decoder's posterior, the channel is estimated again
+   over all carriers, and the codewords decoded again (twice at most): F3 at -7.5 dB
+   from 0 % to 67 %.
+5. **No header on the deepest levels.** At -12.5 dB under fading the header's
+   convolutional code failed with 13-28 of its 124 coded bits wrong while the LDPC
+   code (about 4 dB stronger) would have held; F0-F2 now carry one codeword whose
+   first 4 bytes are the header's fields, so only the LDPC code has to hold (and the
+   bursts are 10 % shorter).
+6. **Tried, did not help:** pilots boosted 1.5-2.5x, shorter or longer channel windows,
+   five decision-directed passes instead of two.
+
+## SpeedX link layer (X4) — 2026-12-02
+
+`tests/test_link.cpp` (a model of the air: stations in 10 ms steps, half duplex, carrier
+sense 50 ms after a burst starts, overlapping bursts lost, each codeword arriving with
+a probability from its rung's measured threshold), `tests/test_link_audio.cpp` (real
+SpeedX audio through the simulator), `tests/test_kiss.cpp`, `tests/test_ax25.cpp`
+(AX25Toolkit's AX.25 over SpeedX). Net throughput of a transfer = bytes delivered /
+time from the first burst to the last ACK.
+
+| Case | Result |
+|---|---|
+| 40 kB at 15 dB, two stations | 90 s, 3605 bps = 71 % of the rung's net rate (16QAM 3/4, 5082 bps); 10 bursts, no timeouts |
+| 40 kB at 6 dB | 240 s, 1343 bps = 55 % of QPSK 3/4's 2435 bps; 15 slots sent again |
+| 15 kB each way at once, 12 dB | 80 s, no collisions (the turn passes after each ACK) — 293 s before that rule |
+| four stations, each 8 kB to the next at once | 132 s, 20 collisions, 10 timeouts, all delivered — 281 s before the turn rule |
+| 600 bytes at -9 dB | 272 s over F1 (the start rung walked down by timeouts) |
+| 60 kB at 30 dB | from F4 up to 256QAM 3/4 in a few bursts; 71 s |
+| real audio, 12 dB | 6 kB + 2 kB back in 31 s, 8 bursts, nothing resent |
+| real audio, 3 dB, moderate fading | 2 kB in 29 s |
+| real audio, -7 dB | 400 bytes in 82 s over the floor levels |
+| AX25Toolkit over SpeedX, three stations | two sessions at once from one station, 1.5 kB each way on each, an APRS UI frame to both, clean disconnects: 50 s on the air |
+
+Where the time goes at 15 dB: a 4-8 s burst, 0.3 s gap, 0.48 s ACK, then the next burst;
+z = 256 codewords carry 4 x 117 of their 505 bytes (93 %). Fixed on the way: a datagram
+whose length fell on a slot's last 2 bytes was started twice (now a datagram needs 3
+bytes); a broadcast datagram cut across bursts; the start rung ignored timeouts; and the
+OFDM receiver spent 0.4-2 s per second of noise (each candidate shifted the whole
+stretch in frequency, and a failed one was tried again a sample later): now 0.03 s.
+
+## Incremental redundancy (IR-HARQ) in the physical layer — 2026-12-02
+
+`tests/test_harq.cpp`: bursts at an SNR well under the level's threshold; the codewords
+that fail are sent once more, either as an increment (the next n bits of the rate-1/4
+mother codeword, `Codeword::offset`, header flag `kIncrement`) added to the kept soft
+values (`SoftCodeword`), or as the same bits again (added to the first copy).
+
+| Level, SNR | First sending | One increment | Same bits again |
+|---|---|---|---|
+| OFDM 64QAM 3/4 (threshold about 18 dB), 13 dB | 0 of 18 decoded | 18 of 18 | 12 of 18 |
+| floor F4 QPSK 1/4 (about −1.5 dB), −4.5 dB | 0 of 12 | 12 of 12 | 10 of 12 |
+
+(F4 is already at the mother code's rate 1/4: its increment comes round to the same
+bits, so it gains like a repeat.) The link engine does not use it yet (spec.md P1).

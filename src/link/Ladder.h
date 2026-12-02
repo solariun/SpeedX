@@ -1,0 +1,51 @@
+// ============================================================================
+//  SpeedX - an open, free HF/VHF data protocol and modem, in C++11.
+//  SPDX-License-Identifier: MIT
+// ----------------------------------------------------------------------------
+//  File:   src/link/Ladder.h
+//  Layer:  Link (SpeedX's link layer)
+//
+//  What this file does
+//  -------------------
+//  The SpeedX levels the link chooses from, as one ladder, slowest first:
+//  the floor levels F0-F4, then the OFDM levels 3-14 (level 2 is left out:
+//  F4 is faster and works lower).  Each rung: the SNR (2.5 kHz, AWGN) at
+//  which about 90 % of its codewords arrive (measured: docs/SPEEDX-
+//  RESULTS.md), how many 116-byte slots a codeword carries, burst
+//  durations, and the short burst that answers it (OFDM 0.48 s, or the
+//  floor level's own after a floor burst).
+// ============================================================================
+#ifndef SPEEDX_LINK_LADDER_H
+#define SPEEDX_LINK_LADDER_H
+
+#include <vector>
+
+namespace sxlink {
+
+struct Rung {
+    bool floor;          // a floor level (speedx::FloorLevel) or an OFDM one (speedx::Level)
+    int level;           // its number
+    double thresholdDb;  // SNR in 2.5 kHz for about 90 % of codewords (AWGN)
+    int slots;           // 116-byte slots a codeword carries (1, or 4 on z = 256 levels)
+    bool single;         // one codeword a burst (F0-F2)
+    const char* name;
+};
+
+const int kSlotBytes = 116;
+
+// Slowest first.
+const std::vector<Rung>& ladder();
+// The rung index for an SNR and a margin: the fastest whose threshold + margin <= snr (0 if none).
+int rungFor(double snrDb, double marginDb);
+// Seconds a burst of n codewords at the rung lasts.
+double burstSeconds(const Rung& r, int codewords);
+// Codewords in a burst of at most `seconds` (at least 1; 1 on single-codeword rungs).
+int codewordsFor(const Rung& r, double seconds);
+// The short burst answering a burst at this rung: the floor level's own after a floor
+// burst (the OFDM short burst holds only down to about -1 dB), else the OFDM one; seconds.
+bool answerIsFloor(const Rung& r);
+double answerSeconds(const Rung& r);
+
+}  // namespace sxlink
+
+#endif

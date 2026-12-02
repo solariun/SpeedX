@@ -1,0 +1,230 @@
+// ============================================================================
+//  SpeedX - an open, free HF/VHF data protocol and modem, in C++11.
+//  SPDX-License-Identifier: MIT
+// ----------------------------------------------------------------------------
+//  File:   src/link/Engine.h
+//  Layer:  Link (SpeedX's link layer)
+//
+//  What this file does
+//  -------------------
+//  One station's SpeedX link layer (docs/SPEEDX.md §5, §5.1), as a machine
+//  driven by its caller's clock: no threads, no audio, so it runs the same
+//  on a radio, in a simulation of many stations, or in a test.
+//
+//    Datagrams (e.g. AX.25 frames from a KISS client) go to a station
+//    reliably and in order (send) or to everyone once (broadcast).
+//
+//    Reliability: per peer, the datagrams become a stream ([length 2]
+//    [bytes]; a datagram starts only where 3 bytes or more are left in a
+//    slot, else the slot ends in zeros) cut into 116-byte slots numbered
+//    from 0; a codeword carries 1 or 4 slots, each [slot number & 0xFF]
+//    [116 bytes].  The receiver answers every data burst for it with a
+//    short burst (ACK, 12 bytes): the next slot it expects, a bitmap of
+//    the 64 after it, and the SNR it measured.  Selective repeat: the
+//    slots the ACK misses go again first; no ACK by its deadline: all of
+//    them, after a backoff.
+//
+//    Rate: per peer, the fastest rung (src/link/Ladder.h) whose threshold
+//    plus a margin fits the SNR the peer reported (until it has: the SNR we
+//    hear it at, or F4 as if 3 dB above it); the margin falls 0.5 dB on each clean burst and
+//    rises on losses (1 dB) and timeouts (2 dB), within 1-12 dB.
+//
+//    Channel access (many stations on one channel): listen before talk
+//    (the receiver's carrier sense and every burst heard: a data burst
+//    holds the channel until its ACK is over, as a reservation); after the
+//    channel clears, a gap longer than the ACK gap (ACKs always go first),
+//    then KISS-style p-persistence each slot time, with p no more than 1 /
+//    the stations heard lately; a burst without an ACK backs off a random
+//    number of slots, the range doubling with each retry.  A station that
+//    has just sent an ACK may follow it with its own data one ACK gap
+//    later, without contending (the turn passes, as in a conversation):
+//    the other station is still in its gap and hears it start.
+//
+//  Header flags (speedx::Header::flags, 4 bits): bits 0-1 the kind (0
+//  data, 1 ACK, 2 broadcast); bits 2-3 reserved (0).
+// ============================================================================
+#ifndef SPEEDX_LINK_ENGINE_H
+#define SPEEDX_LINK_ENGINE_H
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "Ladder.h"
+#include "speedx/Ofdm.h"
+
+namespace sxlink {
+
+enum Kind { kData = 0, kAck = 1, kBroadcast = 2 };
+
+// A burst the engine wants sent (from now, for `duration` seconds).
+struct Tx {
+    Tx() : floor(false), isShort(false), kind(kData), peer(0), rung(0), duration(0) {}
+    bool floor;                             // floor modulator (else OFDM)
+    bool isShort;                           // a short burst (shortData) instead of codewords
+    speedx::Header header;
+    std::vector<speedx::Codeword> codewords;
+    std::vector<std::uint8_t> shortData;    // speedx::kShortBytes
+    int kind;
+    unsigned peer;                          // destination hash (0xFFF: everyone)
+    int rung;                               // index in ladder() (data and broadcast)
+    double duration;
+};
+
+// A burst heard.
+struct Rx {
+    Rx() : floor(false), end(0) {}
+    bool floor;           // from the floor demodulator
+    speedx::Burst burst;
+    double end;           // when it ended, on the engine's clock
+};
+
+struct Stats {
+    Stats()
+        : bursts(0), acksSent(0), acksHeard(0), timeouts(0), slotsSent(0), slotsResent(0), datagramsSent(0), datagramsIn(0), broadcastsIn(0),
+          linkFailures(0), airSeconds(0) {}
+    unsigned bursts, acksSent, acksHeard, timeouts, slotsSent, slotsResent, datagramsSent, datagramsIn, broadcastsIn, linkFailures;
+    double airSeconds;
+};
+
+struct PeerInfo {
+    unsigned hash;
+    double snrDb;       // what it reported of us (NaN: not yet)
+    double marginDb;
+    int rung;           // the rung the next burst would use
+    std::size_t queuedBytes, slotsInFlight;
+};
+
+class Engine {
+public:
+    struct Config {
+        Config()
+            : slotTime(0.1), persistence(128), ackGap(0.3), ackGrace(0.6), maxBurst(4.0), maxBurstAlone(8.0), window(64), maxRetries(20), broadcastRung(4),
+              startRung(4), seed(1) {}
+        std::string callsign;   // required
+        double slotTime;        // s (KISS SLOTTIME)
+        int persistence;        // 0..255 (KISS P): p = (P + 1) / 256
+        double ackGap;          // s from a burst's end to its ACK (PTT turnaround and decoding)
+        double ackGrace;        // s added to an ACK's expected end before it counts as lost
+        double maxBurst;        // s of data a burst
+        double maxBurstAlone;   // s of data a burst while no third station has been heard for a minute
+        int window;             // slots in flight per peer (<= 64)
+        int maxRetries;         // bursts without an ACK in a row before the peer's queue is dropped
+        int broadcastRung;      // ladder() index for broadcasts
+        int startRung;          // ladder() index before anything is known of a peer
+        unsigned seed;
+    };
+    typedef std::function<void(unsigned from, const std::vector<std::uint8_t>& datagram, bool broadcast)> Deliver;
+
+    explicit Engine(const Config& config);
+    unsigned address() const { return self_; }
+    const Config& config() const { return cfg_; }
+    void setDeliver(Deliver d) { deliver_ = d; }
+    // KISS P (0..255) and SLOTTIME (s), as a KISS client sets them.
+    void setChannelAccess(int persistence, double slotTime) {
+        cfg_.persistence = persistence < 0 ? 0 : persistence > 255 ? 255 : persistence;
+        cfg_.slotTime = slotTime < 0.01 ? 0.01 : slotTime > 2.55 ? 2.55 : slotTime;
+    }
+
+    // Queue a datagram (1..65535 bytes) for a station (its callsign or its hash), or for everyone.
+    bool send(const std::string& to, const std::vector<std::uint8_t>& datagram, std::string& error);
+    bool sendTo(unsigned hash, const std::vector<std::uint8_t>& datagram, std::string& error);
+    bool broadcast(const std::vector<std::uint8_t>& datagram, std::string& error);
+
+    // The radio side.  heard(): a burst decoded (never one of ours).  carrier(): the receiver's
+    // carrier sense.  poll(): call whenever not transmitting; true = send `out` now.
+    void heard(const Rx& rx, double now);
+    void carrier(bool busy, double now);
+    bool poll(double now, Tx& out);
+
+    // Nothing queued, in flight or owed.
+    bool idle() const;
+    Stats stats() const { return stats_; }
+    std::vector<PeerInfo> peers() const;
+
+private:
+    struct Slot {
+        Slot() : need(true), sends(0) {}
+        std::vector<std::uint8_t> data;  // kSlotBytes
+        bool need;                       // to be sent (again)
+        int sends;
+    };
+    struct Peer {
+        Peer()
+            : hash(0), headOffset(0), nextSlot(0), reported(0), heardSnr(0), haveReported(false), haveHeard(false), margin(3), retries(0),
+              expect(0), inDatagram(false), want(0) {}
+        unsigned hash;
+        // sending
+        std::deque<std::vector<std::uint8_t> > queue;  // datagrams not yet in slots
+        std::size_t headOffset;                         // bytes of queue.front() already in slots
+        std::map<std::uint32_t, Slot> out;              // slots sent, not yet acknowledged
+        std::uint32_t nextSlot;
+        double reported, heardSnr;                      // SNR it reported of us / we heard it at
+        bool haveReported, haveHeard;
+        double margin;
+        int retries;
+        // receiving
+        std::uint32_t expect;
+        std::map<std::uint32_t, std::vector<std::uint8_t> > got;
+        bool inDatagram;
+        std::size_t want;
+        std::vector<std::uint8_t> partial;
+    };
+    struct Pending {  // an ACK owed
+        Pending() : at(0), peer(0), floor(false), level(0) {}
+        double at;
+        unsigned peer;
+        bool floor;
+        int level;
+        std::vector<std::uint8_t> data;
+    };
+
+    Peer& peer(unsigned hash);
+    int rungOf(const Peer& p) const;
+    bool hasWork() const;
+    bool buildData(Peer& p, double now, Tx& out);
+    bool buildBroadcast(double now, Tx& out);
+    void onData(const Rx& rx, double now);
+    void onAck(const Rx& rx, double now);
+    void onBroadcast(const Rx& rx);
+    void deliverSlots(Peer& p);
+    std::vector<std::uint8_t> nextSlotBytes(Peer& p);
+    void timeout(double now);
+    void reserve(double until) {
+        if (until > nav_) nav_ = until;
+    }
+
+    Config cfg_;
+    unsigned self_;
+    Deliver deliver_;
+    std::map<unsigned, Peer> peers_;
+    std::deque<std::vector<std::uint8_t> > bcast_;
+    std::vector<Pending> acks_;
+    std::map<unsigned, double> lastHeard_;  // stations heard, when
+    std::mt19937 rng_;
+    // channel
+    bool carrier_;
+    double nav_, txEnd_, contendFrom_, nextDraw_, backoffUntil_;
+    double chainFrom_, chainUntil_;  // just after an ACK of ours: our data may follow without contending
+    bool contending_;
+    // a data burst waiting for its ACK
+    bool awaiting_;
+    unsigned awaitPeer_;
+    double ackDeadline_;
+    std::vector<std::uint32_t> inFlight_;
+    unsigned turn_;
+    Stats stats_;
+};
+
+// The ACK's 12 bytes: next expected slot & 0xFF, 64-bit bitmap of the slots after it (bit i: slot
+// expect + 1 + i, byte 1 bit 7 first), the SNR heard ((dB + 20) x 4, 0..255), 3 reserved.
+std::vector<std::uint8_t> encodeAck(std::uint32_t expect, std::uint64_t bitmap, double snrDb);
+bool decodeAck(const std::vector<std::uint8_t>& d, std::uint8_t& expectLow, std::uint64_t& bitmap, double& snrDb);
+
+}  // namespace sxlink
+
+#endif

@@ -1,0 +1,3 @@
+[submodule "external/AX25Toolkit"]
+	path = external/AX25Toolkit
+	url = https://github.com/solariun/AX25Toolkit.git

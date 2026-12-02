@@ -1,0 +1,4 @@
+build/
+bin/
+*.wav
+.DS_Store

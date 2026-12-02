@@ -1,0 +1,81 @@
+# SpeedX — specification (spec-driven development)
+
+What this repository is, what was decided, what is proven and what is open. Updated
+with every change.
+
+### Changelog
+
+| Date | Change |
+|---|---|
+| 2026-12-02 | **Its own repository** (Gustavo: "I want speedx to be a self contained repo … I do not want to be linked to VARA, our speedx is something else and I want it fully free"): SpeedX moved out of VARA-Modem with its history summarised here; MIT licence, specification CC BY 4.0; its own FFT (`src/speedx/Fft`, `test_fft`) replaces the one it borrowed; libraries renamed libspeedx, libspeedx-link, libspeedx-sim; VARA appears only as comparison numbers (docs/RESULTS.md). Also new: **IR-HARQ in the physical layer** (`Harq.h`: `Codeword::offset`, soft values of failed codewords, the `kIncrement` header flag; `test_harq`: OFDM 64QAM 3/4 5 dB under its threshold, 18 of 18 failed codewords decoded with one increment, 12 with the same bits again). |
+| 2026-12-02 | X4 (before its own repository): short bursts for ACKs; the link layer (Ladder, Engine, Phy); the KISS TNC over TCP and a pseudo-terminal; AX25Toolkit's AX.25 over SpeedX; the OFDM receiver about 70x faster on noise. |
+| 2026-12-02 | X3b (before its own repository): floor levels F0-F4. |
+| 2026-12-01 | X1-X3 (before its own repository): channel simulator, LDPC code, HF-2750 OFDM levels. |
+
+## 0. Decisions
+
+| # | Decision |
+|---|---|
+| D1 | **Strict C++11, no third-party libraries**; MIT; every part a library with a documented API. |
+| D2 | **Independent**: no tables, seeds or code from any other modem. Other modems appear only as published or measured comparison numbers. |
+| D3 | **Nothing claimed until measured**: every figure comes from the simulator (`src/sim`). |
+| D4 | **Our own rate-compatible QC-LDPC code** at every level (8/9 down to 1/4, K = 1024 and 4096), designed by PEXIT and lifted against short cycles. |
+| D5 | **Coherent OFDM with scattered pilots for the speed; coherent floor levels for the bottom** (a long coherent preamble, repetition, decision-directed estimation): measured better than non-coherent tone shifting at every SNR tried. |
+| D6 | **The link layer is a clock-driven engine** (no threads, no audio inside), so one engine runs on a radio, in a simulation of many stations, or in a test; reliability in 116-byte slots with a 12-byte ACK after each data burst; the channel shared by carrier sense, reservations and p-persistence. |
+| D7 | **AX.25 is not reimplemented**: SpeedX is a KISS TNC, and AX.25 programs (AX25Toolkit) run on it unchanged. |
+| D8 | **Incremental redundancy**: a failed codeword is sent again from where its bits stopped in the rate-1/4 mother codeword (a circle); the receiver adds the soft values. |
+
+## 1. Files and build
+
+| Path | Contents |
+|---|---|
+| `src/speedx/` | physical layer: Ldpc, LdpcDesign, LdpcTables, Ofdm, Floor, Harq, Fft, Common |
+| `src/link/` | link layer: Ladder, Engine, Phy, Kiss |
+| `src/sim/` | channel simulator |
+| `tools/` | speedx-curve, ldpc-design, ldpc-curve |
+| `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25 |
+| `docs/PROTOCOL.md`, `docs/RESULTS.md` | the protocol (CC BY 4.0) and the measurements |
+| `external/AX25Toolkit` | submodule, for test_ax25 only |
+
+`make`, `make test`, `make clean`.
+
+## 2. Requirements
+
+| # | Requirement | Status |
+|---|---|---|
+| R1 | Faster than the best-known HF modems at every SNR measured | done except 10-15 dB under fading (0.93-0.95x, within the spread) and −15 dB under fading (nobody delivers) — E3, E4 |
+| R2 | Down to about −15 dB | 25 bps at −15 dB on a clean channel (E4) |
+| R3 | Many stations on one channel; reliable datagrams | done (E5) |
+| R4 | Works with AX.25 programs | KISS TNC, AX25Toolkit sessions (E6) |
+| R5 | Fully free | MIT, specification CC BY 4.0 |
+| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | planned (X5, X6) |
+
+## 3. Evidence
+
+| # | What | Result |
+|---|---|---|
+| E1 | `test_fft` 6/6, `test_sim` 13/13 | FFT within 1e-12 of a direct DFT (lengths 1-3840); the simulator's Doppler, delays, SNR, offset, clock, filter and clipping as asked |
+| E2 | `test_ldpc` 12/12, docs/RESULTS.md | thresholds 3.22 / 1.14 / 0.27 / −0.65 dB at 8/9, 2/3, 1/2, 1/4; 1 % lost at 0.25-3.75 dB |
+| E3 | `test_ofdm` 35/35, docs/RESULTS.md | every level at its target SNR; short bursts 10/10 at 0 dB; 1.22-2.11x the comparison above 5 dB clean, 1.27-1.56x from 20 dB under fading |
+| E4 | `test_floor` 25/25, docs/RESULTS.md | F0-F4: 25 bps at −15 dB (comparison 0), 2.5-3.8x from −12.5 to 0 dB under fading |
+| E5 | `test_link` 11/11, `test_link_audio` 4/4 | 40 kB at 15 dB at 71 % of the level's rate; four stations at once all delivered; real audio at 12, 3 (fading) and −7 dB |
+| E6 | `test_kiss` 8/8, `test_ax25` 5/5 | two TNCs over TCP and pseudo-terminals; AX25Toolkit: two sessions at once, 1.5 kB each way, APRS UI to all, clean disconnects |
+| E7 | `test_harq` 4/4 | one increment decodes every failed codeword 5 dB under the level's threshold (OFDM 64QAM 3/4: 18/18; same bits again: 12/18); floor F4 12/12 |
+
+## 4. Open problems
+
+| # | Problem | Next step |
+|---|---|---|
+| P1 | IR-HARQ is in the physical layer, not yet in the link engine. | Engine: increments for the codewords an ACK reports missing (next). |
+| P2 | The ACK gap assumes decoding the moment a burst ends; a live receiver must stream. | A streaming receiver (X6). |
+| P3 | No hidden-station protection. | Reservation carried by the receiver's ACK; measure on the model. |
+| P4 | z = 256 codewords use 93 % of their bytes for slots; floor ACKs are long (F0: 17.7 s). | Slots sized per codeword; shorter floor answers. |
+| P5 | 10-15 dB under fading measured with 8 bursts a point (0.93-0.95x). | Remeasure with more bursts; decision-directed estimation for the OFDM levels. |
+| P6 | Nothing tried on a real radio. | X6, then two stations on air. |
+
+## 5. Plan
+
+X4 rest (IR-HARQ in the engine, connect handshake) → X5 profiles → X6 a live program
+and streaming receiver → X7 the bit-exact specification. Users of the libraries (in
+their own repositories): modem programs, SDR receivers (decoding), an
+AX.25 / IP / IRC stack.

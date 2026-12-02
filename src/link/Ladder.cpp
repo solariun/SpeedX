@@ -1,0 +1,63 @@
+// ============================================================================
+//  SpeedX - an open, free HF/VHF data protocol and modem, in C++11.
+//  SPDX-License-Identifier: MIT
+// ----------------------------------------------------------------------------
+//  File:   src/link/Ladder.cpp
+//  Layer:  Link (SpeedX's link layer)
+//
+//  What this file does
+//  -------------------
+//  Ladder.h: the rungs and their timing, from src/speedx's own durations.
+// ============================================================================
+#include "Ladder.h"
+
+#include "speedx/Floor.h"
+#include "speedx/Ofdm.h"
+
+namespace sxlink {
+
+const std::vector<Rung>& ladder() {
+    // thresholds: the floor's from docs/SPEEDX-RESULTS.md (X3b, 90 % or more), the OFDM levels' from
+    // tests/test_ofdm.cpp's targets less their 3 dB margin
+    static const std::vector<Rung> v = {
+        {true, 0, -14.0, 1, true, "F0 BPSK 1/48"},   {true, 1, -12.0, 1, true, "F1 BPSK 1/24"},
+        {true, 2, -10.0, 1, true, "F2 BPSK 1/16"},   {true, 3, -5.0, 1, false, "F3 BPSK 1/6"},
+        {true, 4, -1.5, 1, false, "F4 QPSK 1/4"},    {false, 3, 1.0, 1, false, "3 QPSK 1/3"},
+        {false, 4, 3.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 QPSK 2/3"},
+        {false, 6, 6.0, 1, false, "6 QPSK 3/4"},     {false, 7, 8.0, 4, false, "7 16QAM 1/2"},
+        {false, 8, 10.0, 4, false, "8 16QAM 2/3"},   {false, 9, 12.0, 4, false, "9 16QAM 3/4"},
+        {false, 10, 15.0, 4, false, "10 64QAM 2/3"}, {false, 11, 18.0, 4, false, "11 64QAM 3/4"},
+        {false, 12, 21.0, 4, false, "12 64QAM 5/6"}, {false, 13, 25.0, 4, false, "13 256QAM 3/4"},
+        {false, 14, 29.0, 4, false, "14 256QAM 7/8"},
+    };
+    return v;
+}
+
+int rungFor(double snrDb, double marginDb) {
+    const std::vector<Rung>& l = ladder();
+    int best = 0;
+    for (std::size_t i = 0; i < l.size(); ++i)
+        if (l[i].thresholdDb + marginDb <= snrDb) best = static_cast<int>(i);
+    return best;
+}
+
+double burstSeconds(const Rung& r, int codewords) {
+    if (r.floor) return speedx::FloorModulator::duration(*speedx::floorLevelByNumber(r.level), codewords);
+    return speedx::Modulator::duration(*speedx::levelByNumber(r.level), codewords);
+}
+
+int codewordsFor(const Rung& r, double seconds) {
+    if (r.single) return 1;
+    int n = 1;
+    while (n < 63 && burstSeconds(r, n + 1) <= seconds) ++n;
+    return n;
+}
+
+bool answerIsFloor(const Rung& r) { return r.floor; }
+
+double answerSeconds(const Rung& r) {
+    if (answerIsFloor(r)) return speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(r.level));
+    return speedx::Modulator::shortDuration();
+}
+
+}  // namespace sxlink

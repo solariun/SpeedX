@@ -1,0 +1,72 @@
+# SpeedX
+
+An open, free data protocol and modem for amateur radio: as fast as a voice channel
+allows, and still working far below the noise. Strict C++11, no dependencies, MIT
+licence; the protocol specification is CC BY 4.0, so anyone may implement it.
+
+* **Physical layer** — HF-2750: 54 OFDM carriers 50 Hz apart (200–2850 Hz), our own
+  rate-compatible QC-LDPC code, 13 OFDM levels from BPSK 1/4 to 256QAM 7/8 (up to
+  13 kbps), and 5 floor levels (BPSK/QPSK with repetition, a long coherent preamble,
+  decision-directed channel estimation) from 745 bps down to 33 bps at −15 dB.
+  Incremental redundancy: a codeword that fails is completed with new parity.
+* **Link layer** — reliable, in-order datagrams between stations; many stations on one
+  channel (carrier sense, reservations, p-persistence, the turn passing after an ACK);
+  the rate follows the SNR the other station reports.
+* **A KISS TNC** — over TCP and a pseudo-terminal, so every AX.25 program works over
+  SpeedX unchanged (shown with [AX25Toolkit](https://github.com/solariun/AX25Toolkit):
+  several connected sessions at once).
+* **A channel simulator** — ITU-R F.1487 HF fading, noise, offset, clock error, SSB
+  filter, clipping, FM — every figure is measured, not estimated.
+
+Measured on the simulator (net bits per second while sending; [docs/RESULTS.md](docs/RESULTS.md)):
+
+| SNR (2.5 kHz) | noise only | mid-latitude moderate fading |
+|---|---|---|
+| −15 dB | 25 | 0 |
+| −10 dB | 97 | 73 |
+| −5 dB | 229 | 210 |
+| 0 dB | 745 | 543 |
+| 10 dB | 4,040 | 1,829 |
+| 20 dB | 9,249 | 5,189 |
+| 30 dB | 13,022 | 7,257 |
+
+## Build
+
+```bash
+git clone --recursive https://github.com/solariun/SpeedX.git
+```
+
+```bash
+make
+```
+
+```bash
+make test
+```
+
+`make` builds the libraries (`build/lib`) and the tools (`bin`); `make test` runs every
+test (about 2 minutes). AX25Toolkit is a submodule used only by `tests/test_ax25.cpp`.
+
+## Libraries
+
+| Library | What |
+|---|---|
+| [`libspeedx`](src/speedx/README.md) | the physical layer: LDPC, OFDM and floor bursts, short bursts, IR-HARQ, FFT |
+| [`libspeedx-link`](src/link/README.md) | the link layer and the KISS TNC |
+| [`libspeedx-sim`](src/sim/README.md) | the HF channel simulator |
+
+## Tools
+
+* `speedx-curve PROFILE "LEVEL|F0..F4,..." "SNR,..." BURSTS [SEED]` — throughput against SNR.
+* `ldpc-design`, `ldpc-curve` — the LDPC code's design and its error curves.
+
+## Documents
+
+* [docs/PROTOCOL.md](docs/PROTOCOL.md) — design and specification (CC BY 4.0).
+* [docs/RESULTS.md](docs/RESULTS.md) — every measurement.
+* [spec.md](spec.md) — the repository's specification: decisions, requirements,
+  evidence, open problems, changelog.
+
+## Licence
+
+Code: [MIT](LICENSE). Specification (docs/PROTOCOL.md): CC BY 4.0.
