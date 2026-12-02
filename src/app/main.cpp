@@ -9,14 +9,14 @@
 //  -------------------
 //  speedx, the SpeedX modem on a transceiver's sound card:
 //
-//    speedx devices                 the sound devices (pick input/output)
+//    speedx devices                 the sound devices (pick input/output) and HackRF boards
 //    speedx run [--key value ...]   on air (--for S: for S seconds): the link and a KISS TNC (TCP
 //                                   and/or a pseudo-terminal), headless,
 //                                   a status line every status_seconds
 //    speedx tui [--key value ...]   the same in a terminal interface (Graphicx):
 //                                   stations, bursts heard and sent, the
 //                                   received spectrum, settings to edit
-//    speedx decode FILE.wav         every burst in a 48 kHz recording
+//    speedx decode FILE.wav [--profile P]  every burst in a recording (48 kHz; sdr-*: I/Q at its rate)
 //    speedx config                  the settings in use, as INI
 //
 //  Settings: ~/.config/speedx/speedx.ini (SPEEDX_CONFIG, or --config PATH),
@@ -45,6 +45,8 @@
 #include "link/Kiss.h"
 #include "link/Ladder.h"
 #include "live/Station.h"
+#include "hackrf/HackRf.h"
+#include "radio/HackRfRadio.h"
 #include "radio/LinkFactory.h"
 #include "Settings.h"
 #include "Tui.h"
@@ -59,10 +61,11 @@ void onSignal(int) { g_quit = true; }
 void usage() {
     std::printf(
         "speedx - the SpeedX modem on a transceiver's sound card\n\n"
-        "  speedx devices                 list sound devices\n"
+        "  speedx devices                 list sound devices and HackRF boards\n"
         "  speedx run [--key value ...]   on air: the link and a KISS TNC (Ctrl-C stops)\n"
         "  speedx tui [--key value ...]   the same, in a terminal interface (stations, bursts, settings)\n"
-        "  speedx decode FILE.wav         every SpeedX burst in a 48 kHz recording\n"
+        "  speedx decode FILE.wav [--profile P]  every SpeedX burst in a recording (48 kHz audio;\n"
+        "                                 sdr-*: two channels, I and Q, at the profile's rate)\n"
         "  speedx config [--key value]    print the settings in use (as INI)\n\n"
         "  --config PATH   settings file (default ~/.config/speedx/speedx.ini, or $SPEEDX_CONFIG)\n"
         "  --save          write the settings (file + command line) back to it\n"
@@ -80,31 +83,54 @@ int devices() {
     for (std::size_t i = 0; i < d.size(); ++i)
         std::printf("%-40s %-6d %-6d %s%s%s\n", d[i].name.c_str(), d[i].inputChannels, d[i].outputChannels, d[i].id.c_str(),
                     d[i].defaultInput ? "  (default input)" : "", d[i].defaultOutput ? "  (default output)" : "");
+    const std::vector<usb::DeviceInfo> rf = hackrf::HackRf::find();
+    for (std::size_t i = 0; i < rf.size(); ++i)
+        std::printf("HackRF %-33s serial %s  (radio = hackrf, hackrf_serial = %s)\n", rf[i].product.c_str(), rf[i].serial.c_str(),
+                    rf[i].serial.size() > 8 ? rf[i].serial.substr(rf[i].serial.size() - 8).c_str() : rf[i].serial.c_str());
+    if (rf.empty()) std::printf("(no HackRF found)\n");
     return 0;
 }
 
-int decode(const std::string& path) {
+int decode(const std::string& path, const std::string& profile) {
+    const speedx::Profile* prof = speedx::profileNamed(profile.empty() ? "hf2750" : profile);
+    if (!prof) {
+        std::fprintf(stderr, "profile \"%s\": hf2750, fm-voice, fm-data, sdr-25, sdr-50 or sdr-100\n", profile.c_str());
+        return 2;
+    }
     audio::Recording rec;
     std::string error;
     if (!audio::readAudioFile(path, rec, error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
-    if (rec.rate != 48000) {
-        std::fprintf(stderr, "%s: %d Hz; SpeedX needs 48000 Hz\n", path.c_str(), rec.rate);
+    if (rec.rate != prof->rate) {
+        std::fprintf(stderr, "%s: %d Hz; the %s profile needs %d Hz\n", path.c_str(), rec.rate, prof->name, prof->rate);
         return 1;
     }
-    const std::vector<float> x = rec.channel(0);
-    sxlive::StreamReceiver rx;
+    std::vector<float> x = rec.channel(0);
+    if (prof->iq) {  // I and Q in two channels: their real form
+        if (rec.channels < 2) {
+            std::fprintf(stderr, "%s: the %s profile needs I and Q (two channels)\n", path.c_str(), prof->name);
+            return 1;
+        }
+        const std::vector<float> q = rec.channel(1);
+        std::vector<radio::Cf> z(x.size());
+        for (std::size_t i = 0; i < z.size(); ++i) z[i] = radio::Cf(x[i], q[i]);
+        x = radio::realFromIq(z, prof->rate, 1.6 * prof->lowHz());
+    }
+    sxlive::StreamReceiver::Config rc;
+    rc.profile = prof;
+    sxlive::StreamReceiver rx(rc);
+    const std::size_t hop = static_cast<std::size_t>(prof->rate / 100);
     unsigned n = 0;
-    for (std::size_t at = 0; at < x.size() + 48000 * 30; at += 480) {
-        if (at < x.size()) rx.push(&x[at], std::min<std::size_t>(480, x.size() - at));
-        else rx.pushDeaf(480);
+    for (std::size_t at = 0; at < x.size() + static_cast<std::size_t>(prof->rate) * 30; at += hop) {
+        if (at < x.size()) rx.push(&x[at], std::min<std::size_t>(hop, x.size() - at));
+        else rx.pushDeaf(hop);
         const std::vector<sxlink::Rx> r = rx.poll();
         for (std::size_t i = 0; i < r.size(); ++i, ++n) std::printf("%s\n", describe(r[i]).c_str());
         if (at >= x.size() && rx.pending() == 0) break;
     }
-    std::printf("%u burst(s) in %.1f s of audio\n", n, x.size() / 48000.0);
+    std::printf("%u burst(s) in %.1f s of audio\n", n, x.size() / static_cast<double>(prof->rate));
     return 0;
 }
 
@@ -204,10 +230,10 @@ int main(int argc, char** argv) {
     if (cmd == "devices") return devices();
     if (cmd == "decode") {
         if (line.find("file") == line.end()) {
-            std::fprintf(stderr, "speedx decode FILE.wav\n");
+            std::fprintf(stderr, "speedx decode FILE.wav [--profile P]\n");
             return 2;
         }
-        return decode(line["file"]);
+        return decode(line["file"], line.count("profile") ? line["profile"] : std::string());
     }
     Settings s;
     std::string error;

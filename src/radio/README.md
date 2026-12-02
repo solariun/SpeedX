@@ -63,8 +63,8 @@ auto ptt = radio::SerialPtt::open("/dev/ttyUSB0", radio::SerialPtt::kRts, err);
 
 ## The path to the air — `radio/Link.h`, `SoundCardLink.h`, `LinkFactory.h`
 
-`radio::Link` is what a modem needs from a radio: received audio (48 kHz mono USB
-audio) to a callback, and `transmit(audio)` that keys, sends and unkeys (half duplex:
+`radio::Link` is what a modem needs from a radio: received audio (mono, at `rate()`:
+48 kHz, or for a HackRF in IQ mode an SDR profile's rate) to a callback, and `transmit(audio)` that keys, sends and unkeys (half duplex:
 while sending, silence is delivered in place of what is received, so a receiver's
 sample clock keeps going; `abort()` stops at once).
 
@@ -74,7 +74,24 @@ sample clock keeps going; `abort()` stops at once).
 * `makeLink(LinkSpec)` — opens one from settings; `makePtt(spec)` and
   `checkPttSpec(spec)` take `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT[:inv]`,
   `civ:PORT[:ADDR[:BAUD]]`, `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BAUD]`.
-* An SDR link (the HackRF One, no sound card) is planned.
+* `HackRfAirLink` (`HackRfAirLink.h`, on `HackRfRadio.h` and the driver in
+  `src/hackrf`) — a HackRF One, no sound card, half duplex, the same silence while
+  sending. Two modes:
+  * **SSB** (default): 48 kHz audio as upper sideband at `dialHz`, as a transceiver
+    would send it (hf2750 on HF);
+  * **IQ** (`iqRate` > 0, SpeedX's sdr-25/50/100): the samples are the real form of
+    complex baseband at that rate — the IQ's real part, the band wholly above 0 Hz — so
+    the rest of SpeedX handles them as audio. `AnalyticFilter` turns the real form
+    into IQ (`iqFromReal`) and received IQ into the real form (`realFromIq`) without
+    folding the negative frequencies' noise into the band.
+  The board runs at 2.016 MS/s (48, 96, 144 and 252 kS/s all divide it), tuned 252 kHz
+  below the wanted frequency so its LO leak stays outside the signal. Nothing is sent
+  unless `txAllowed`; TX gain 0 dB and the amplifier off by default; a watchdog ends a
+  transmission after `maxTxSeconds`. On the air a HackRF needs a band filter and a
+  licence for the band and the bandwidth.
+* `HackRfRadio.h` pieces, each usable alone: `Upconverter` / `Downconverter`
+  (polyphase Kaiser filters, an NCO, int8 I/Q), `SsbModulator` / `SsbDemodulator`,
+  `AnalyticFilter`, `HackRfLink` (baseband at any rate to and from a board).
 
 ```cpp
 radio::LinkSpec spec;
@@ -85,3 +102,20 @@ std::unique_ptr<radio::Link> link = radio::makeLink(spec, error);
 link->startReceive([](const float* audio, std::size_t n) { /* to a receiver */ }, error);
 link->transmit(audio48k, error);                // keys, sends, unkeys
 ```
+
+A HackRF for SpeedX's sdr-25 profile on 70 cm:
+
+```cpp
+radio::LinkSpec spec;
+spec.kind = "hackrf";
+spec.dialHz = 432100000;                        // the signal: 432.102-432.1268 MHz
+spec.iqRate = speedx::sdr25().rate;             // 96 kS/s, IQ mode
+spec.iqTransitionHz = 1.6 * speedx::sdr25().lowHz();
+spec.txAllowed = true;                          // with a callsign, a filter, a licence
+spec.txGainDb = 10;
+std::unique_ptr<radio::Link> link = radio::makeLink(spec, error);
+```
+
+Tests: `tests/test_hackrf_tx.cpp` (the converters, the driver's safety rules and
+watchdog on a fake USB board, the SSB link, the IQ-mode link: an sdr-25 burst sent,
+captured, brought down and decoded whole, the silence while sending counted).

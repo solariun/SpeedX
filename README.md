@@ -93,8 +93,28 @@ status line every 10 s shows the stations, their rate and SNR. Settings live in
 `speedx help` lists them); nothing is sent without a callsign. `--for SECONDS` stops it
 after a while. `--profile` picks the radio path: `hf2750` (SSB, the default), `fm-voice`
 (an FM radio's microphone and speaker) or `fm-data` (its 9600 data port); both stations
-must use the same one. PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
+must use the same one (`sdr-25`, `sdr-50`, `sdr-100` need a HackRF). PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
 invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BAUD]`.
+
+### A HackRF One instead of a transceiver
+
+`--radio hackrf` drives a HackRF One directly (no sound card, our own USB driver: no
+libhackrf, no libusb). With `--profile hf2750` it sends and receives upper sideband
+at `--frequency` (the dial, Hz) like an SSB transceiver; with `--profile sdr-25`,
+`sdr-50` or `sdr-100` it carries SpeedX's wide profiles as complex baseband (the
+signal from 2 / 3 / 5 kHz above the frequency up to 27 / 53 / 105 kHz above it).
+`speedx devices` lists the boards.
+
+```bash
+speedx run --callsign N0CALL --radio hackrf --profile sdr-25 --frequency 432100000 --tx_allowed yes --tx_gain 10
+```
+
+Nothing is sent unless `tx_allowed` is yes and a callsign is set; the TX gain starts
+at 0 dB and the amplifier off. A HackRF puts out milliwatts with strong harmonics:
+use a band filter, and transmit only on bands and bandwidths your licence allows
+(25-100 kHz wide data is allowed only in some segments of 2 m / 70 cm and up).
+`speedx decode FILE.wav --profile sdr-25` decodes an I/Q recording (two channels at
+the profile's rate).
 
 ## Libraries
 
@@ -104,7 +124,8 @@ invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BA
 | [`libspeedx-link`](src/link/README.md) | the link layer and the KISS TNC |
 | [`libspeedx-sim`](src/sim/README.md) | the HF channel simulator |
 | [`libspeedx-live`](src/live/README.md) | SpeedX on a running radio: the streaming receiver, the station |
-| [`libspeedx-radio`](src/radio/README.md) | the path to the air: sound-card link, PTT (serial lines, Icom CI-V, Yaesu, Kenwood, VOX) |
+| [`libspeedx-radio`](src/radio/README.md) | the path to the air: sound-card link, PTT (serial lines, Icom CI-V, Yaesu, Kenwood, VOX), the HackRF link (SSB or IQ) |
+| [`libspeedx-hackrf`](src/hackrf/README.md), `libspeedx-usb` | the HackRF One driver (receive and transmit) on our own USB layer (IOKit, Linux usbfs) |
 | [`libspeedx-audio`](src/audio/README.md) | sound in and out (CoreAudio, ALSA), device lists, WAV / FLAC reading |
 
 ## Tools
@@ -126,4 +147,6 @@ invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BA
 
 ## Licence
 
-Code: [MIT](LICENSE). Specification (docs/PROTOCOL.md): CC BY 4.0.
+Code: [MIT](LICENSE). Specification (docs/PROTOCOL.md): CC BY 4.0. The HackRF driver
+speaks the USB requests libhackrf sends (its BSD-3-Clause notice:
+[licenses/libhackrf-BSD-3-Clause.txt](licenses/libhackrf-BSD-3-Clause.txt)).

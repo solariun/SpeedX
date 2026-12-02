@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <vector>
 
+#include "HackRfAirLink.h"
 #include "SoundCardLink.h"
 
 namespace radio {
@@ -111,8 +112,22 @@ std::unique_ptr<Ptt> makePtt(const std::string& spec, double maxTxSeconds, std::
 }
 
 std::unique_ptr<Link> makeLink(const LinkSpec& s, std::string& error) {
+    if (s.kind == "hackrf") {
+        HackRfAirLink::Config c;
+        c.dialHz = s.dialHz;
+        c.txAllowed = s.txAllowed;
+        c.txGainDb = s.txGainDb;
+        c.txAmp = s.txAmp;
+        c.txLevel = s.drive;
+        c.rxGainDb = s.rxGainDb;
+        c.ppm = s.ppm;
+        c.maxTxSeconds = s.maxTxSeconds;
+        c.iqRate = s.iqRate;
+        c.iqTransitionHz = s.iqTransitionHz;
+        return std::unique_ptr<Link>(HackRfAirLink::open(s.hackrfSerial, c, error).release());
+    }
     if (s.kind != "sound") {
-        error = "the link is \"sound\" (a transceiver's sound card; an SDR link is planned)";
+        error = "the link is \"sound\" (a transceiver's sound card) or \"hackrf\"";
         return std::unique_ptr<Link>();
     }
     std::unique_ptr<Ptt> ptt = makePtt(s.ptt, s.maxTxSeconds, error);

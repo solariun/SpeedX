@@ -30,7 +30,8 @@ namespace radio {
 
 class Link {
 public:
-    // Received audio: n mono samples at 48 kHz.
+    // Received audio: n mono samples at rate() (48 kHz; a HackRF in IQ mode: the
+    // real form of complex baseband at a SpeedX SDR profile's rate).
     typedef std::function<void(const float* audio, std::size_t n)> Receiver;
 
     virtual ~Link() {}
@@ -38,7 +39,9 @@ public:
     // Starts delivering received audio to `receiver`.  false + error.
     virtual bool startReceive(Receiver receiver, std::string& error) = 0;
     virtual void stopReceive() = 0;
-    // Sends 48 kHz mono audio (peak at most 1): keys, plays, unkeys.  Blocks
+    // Samples a second, both ways.
+    virtual double rate() const { return 48000; }
+    // Sends mono audio at rate() (peak at most 1): keys, plays, unkeys.  Blocks
     // until done; false + error (nothing or part sent) on failure or abort().
     virtual bool transmit(const std::vector<float>& audio, std::string& error) = 0;
     // Stops a transmit() in progress (any thread): unkeys at once.

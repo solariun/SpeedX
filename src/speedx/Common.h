@@ -71,7 +71,7 @@ bool packCodeword(const Codeword& cw, int K, std::vector<std::uint8_t>& info);
 Codeword unpackCodeword(const std::vector<std::uint8_t>& info, int K);
 
 // The analytic signal of real audio (48 kHz), only lo..hi Hz kept.
-std::vector<std::complex<double> > analyticOf(const Audio& x, double lo = 150, double hi = 2950);
+std::vector<std::complex<double> > analyticOf(const Audio& x, double lo = 150, double hi = 2950, double rate = 48000);
 // Complex baseband (IQ at `rate`), only lo..hi Hz kept (both may be negative).
 std::vector<std::complex<double> > bandOf(const std::vector<std::complex<double> >& z, double rate, double lo, double hi);
 

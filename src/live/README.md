@@ -28,6 +28,10 @@ station.with([](sxlink::Engine& e) {      // the engine, under the station's loc
 });
 ```
 
+Every profile works live: hf2750, fm-voice and fm-data on 48 kHz audio; sdr-25/50/100 on
+their real form at 96 / 144 / 252 kS/s (the IQ's real part, from a HackRF in IQ mode:
+src/radio). `Station::start` refuses a link whose rate is not the profile's.
+
 The clock is the received audio: seconds of samples received. While the station
 transmits, the sound card gives silence (half duplex) and the clock goes on.
 
@@ -36,4 +40,4 @@ receiver's latency and the radio's switch-over.
 
 Tests: `tests/test_live.cpp` (the streaming receiver on a stream with bursts of every
 kind; two cores in simulated time over simulated audio, noise always on, at 12, 3 under
-fading and −7 dB).
+fading and −7 dB); `tests/test_sdr.cpp` (two sdr-25 cores over simulated IQ at 15 dB).

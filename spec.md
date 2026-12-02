@@ -7,6 +7,7 @@ with every change.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | **X6: the HackRF link** (E14; R6, P2 updated): `src/usb`, `src/hackrf` (the HackRF One driver, receive and transmit, our own USB layer) and `HackRfRadio` / `HackRfAirLink` brought in from VARA-Modem and made MIT (libhackrf's protocol credited under its real licence, BSD-3-Clause: `licenses/`); the air link gains an IQ mode (`iqRate`: the real form of complex baseband, `AnalyticFilter`, `iqFromReal`, `realFromIq`) and gives the receiver silence while sending; `radio::Link::rate()`; the streaming receiver, core and station run at the profile's rate (`analyticOf` takes a rate); settings `radio`, `frequency`, `hackrf_serial`, `tx_allowed`, `tx_gain`, `tx_amp`, `rx_gain`, `ppm`, in the TUI too; the TUI's spectrum spans an SDR profile; `speedx devices` lists HackRFs; `speedx decode --profile` (I/Q WAV for sdr-*). Tests: `test_hackrf_tx` 76 (IQ mode on the fake board), `test_sdr` 12 (no SNR lost by the real form; two live sdr-25 stations over simulated IQ). |
 | 2026-12-02 | **X5: FM and SDR profiles** (E12, E13; R6 updated): profiles `fm-voice` (75 Hz, 32 carriers, 450-2850 Hz), `fm-data` (100 Hz, 55 carriers, 300-5800 Hz), `sdr-25`, `sdr-50`, `sdr-100` (complex baseband at 96 / 144 / 252 kS/s: `burstIQ`, `receiveIQ`); clip-and-filter on every OFDM burst (real PAPR 8.5-12 dB by modulation); P1 on even absolute bins; ladders per profile (FM-Voice 2-12, FM-Data 2-14, SDR 2-14); the simulator's FM paths (`fmPath`) and `applyIQ`; `speedx-curve` takes fm-voice, fm-data, sdr-*; `profile` setting in `speedx` (hf2750, fm-voice, fm-data; SDR refused until an IQ link); `test_fm` 7, `test_sdr` 10. Measured: FM-Data 28,351 bps, FM-Voice 8,628 (6 dB limiter) / 12,138 (9 dB), SDR-25/50/100 114 / 226 / 385 kbps at 25 dB. |
 | 2026-12-02 | **X6: the TUI and carrier-sense fixes** (E11 updated, P2 narrowed): `speedx tui` (Graphicx, a submodule; `make check-no-render`): spectrum and level, stations table, timeline of bursts heard and sent, log with datagrams, settings form (Apply saves and restarts), text to everyone, close a session; `src/app/Settings` (settings, station and TNC shared by run and tui); `KissTnc::setTap`; Station hooks (heard, sent, audio tap, busy, pending). Fixed (Gustavo: "and fix"): the energy carrier sense now measures SpeedX's band only, so the second station hears the first's CALL and waits (no first-CALL collision); detections at the edge of a station's own transmission (deaf) are ignored. Live 12 dB, 3 kB + 1 kB both ways: 15 s, no timeouts (was 36 s, 3 timeouts). |
 | 2026-12-02 | **X6, SpeedX live** (E11, P2 narrowed): the `speedx` program (devices, run, decode, config; INI settings; KISS over TCP and a pseudo-terminal; `--for`); `src/live` (StreamReceiver: bursts found as they begin, decoded once at their end, carrier sense; Station: core on the received audio's clock and the threaded station on a sound card); `src/audio` and `src/radio` brought in (sound in and out, device lists, WAV/FLAC, PTT by serial line, Icom, Yaesu, Kenwood or VOX, the sound-card link; while transmitting it now delivers silence so the clock goes on); `FloorDemodulator::detect` (preambles only, in the newest audio; running sums; levels compared by coherence); `test_live` 4, `test_audio_io` 50. |
@@ -38,10 +39,12 @@ with every change.
 | `src/speedx/` | physical layer: Ldpc, LdpcDesign, LdpcTables, Ofdm, Floor, Harq, Fft, Common |
 | `src/link/` | link layer: Ladder, Engine, Phy, Kiss |
 | `src/sim/` | channel simulator |
-| `src/live/`, `src/audio/`, `src/radio/`, `src/app/` | live station and streaming receiver; sound in and out; PTT and the sound-card link; the `speedx` program (run, tui, decode) |
+| `src/live/`, `src/audio/`, `src/radio/`, `src/app/` | live station and streaming receiver; sound in and out; PTT, the sound-card link and the HackRF link; the `speedx` program (run, tui, decode) |
+| `src/usb/`, `src/hackrf/` | our own USB layer (IOKit, Linux usbfs) and the HackRF One driver |
+| `licenses/` | third-party notices (libhackrf's BSD-3-Clause, for the protocol the driver follows) |
 | `external/Graphicx` | submodule: the TUI's widgets |
 | `tools/` | speedx-curve, link-curve, ldpc-design, ldpc-curve |
-| `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25, test_live, test_audio_io, test_fm, test_sdr |
+| `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25, test_live, test_audio_io, test_fm, test_sdr, test_hackrf_tx |
 | `docs/PROTOCOL.md`, `docs/RESULTS.md` | the protocol (CC BY 4.0) and the measurements |
 | `external/AX25Toolkit` | submodule, for test_ax25 only |
 
@@ -56,7 +59,7 @@ with every change.
 | R3 | Many stations on one channel; reliable datagrams | done (E5) |
 | R4 | Works with AX.25 programs | KISS TNC, AX25Toolkit sessions (E6) |
 | R5 | Fully free | MIT, specification CC BY 4.0 |
-| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | live program and TUI on a sound card (X6, E11); FM-Voice, FM-Data and SDR-25/50/100 built and measured (E12, E13); HF-2300, HF-500, Robust and an SDR (HackRF) link to do |
+| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | live program and TUI on a sound card (X6, E11); FM-Voice, FM-Data and SDR-25/50/100 built and measured (E12, E13); the HackRF link (SSB or IQ) built (E14); HF-2300, HF-500, Robust to do |
 
 ## 3. Evidence
 
@@ -73,6 +76,7 @@ with every change.
 | E7 | `test_harq` 4/4 | one increment decodes every failed codeword 5 dB under the level's threshold (OFDM 64QAM 3/4: 18/18; same bits again: 12/18); floor F4 12/12 |
 | E12 | `test_fm` 7/7, docs/RESULTS.md | the FM paths' SNR and noise slope as asked; every ladder level through its FM path at 40 dB; two engines at 20 dB over each FM path, 4 kB whole; FM-Data 28,351 bps from 25 dB (1.12× VARA FM wide), FM-Voice 8,628 behind a 6 dB limiter, 12,138 behind 9 dB |
 | E13 | `test_sdr` 10/10, docs/RESULTS.md | IQ channel SNR 10.00 dB for 10; every level of SDR-25/50/100 at 35 dB, 120 Hz off; short bursts at 0 dB; 114 / 226 / 385 kbps at 25 dB, the same thresholds for all three |
+| E14 | `test_hackrf_tx` 76/76, `test_sdr` 12/12 | the HackRF link in IQ mode on a fake board: an sdr-25 burst sent at 2.016 MS/s, captured, brought down and decoded whole, the receiver given exactly the silence sent (44,256 samples); the real form loses nothing (level 8 at 12 dB: 24/24 codewords through IQ and through the real form); two live sdr-25 stations over simulated IQ at 15 dB, offsets ±200 Hz: 20 kB and 5 kB both ways in 12.6 s. Not yet on a real board. |
 | E11 | `test_live` 4/4, `speedx` on this Mac | streaming receiver: 5 kinds of burst, each heard once within 0.16 s of its end; two live stations over simulated audio: 3 + 1 kB at 12 dB in 36 s, 1.5 kB at 3 dB under fading in 53 s, 300 bytes at −7 dB in 56 s; `speedx run` on the Mac's microphone: KISS TCP and pseudo-terminal up, status lines, clean stop; `speedx decode` on a WAV: OFDM data, ACK and floor bursts |
 
 ## 4. Open problems
@@ -88,7 +92,7 @@ with every change.
 
 ## 5. Plan
 
-X4 done → X5 profiles (FM, SDR done; HF-2300, HF-500, Robust left) → X6 a live program (sound card done; HackRF IQ link next)
+X4 done → X5 profiles (FM, SDR done; HF-2300, HF-500, Robust left) → X6 a live program (sound card and HackRF done)
 and streaming receiver → X7 the bit-exact specification. Users of the libraries (in
 their own repositories): modem programs, SDR receivers (decoding), an
 AX.25 / IP / IRC stack.

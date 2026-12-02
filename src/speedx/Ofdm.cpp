@@ -716,7 +716,9 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
 std::vector<Burst> Demodulator::receive(const Audio& x) const {
     const Profile& p = impl_->prof;
     if (x.size() < static_cast<std::size_t>(4 * (p.fftSize + p.cpNormal))) return std::vector<Burst>();
-    return receiveBaseband(analyticOf(x, p.lowHz() - 50, p.highHz() + 50));
+    // (an SDR profile's real form: the IQ's real part at its rate, the band wholly above 0 Hz)
+    const double guard = p.iq ? static_cast<double>(p.rate) / p.fftSize : 50;
+    return receiveBaseband(analyticOf(x, p.lowHz() - guard, p.highHz() + guard, p.rate));
 }
 
 std::vector<Burst> Demodulator::receiveIQ(const IQ& x) const {

@@ -11,6 +11,8 @@
 // ============================================================================
 #include "Station.h"
 
+#include <cmath>
+
 #include <chrono>
 #include <cstdio>
 
@@ -40,7 +42,7 @@ bool Core::next(speedx::Audio& out, sxlink::Tx* txOut) {
     if (!engine_.poll(t, tx)) return false;
     std::string error;
     if (!phy_.render(tx, out, error, cfg_.amplitude)) return false;
-    txEnd_ = t + static_cast<double>(out.size()) / 48000.0;
+    txEnd_ = t + static_cast<double>(out.size()) / rx_.rate();
     if (txOut) *txOut = tx;
     return true;
 }
@@ -51,6 +53,11 @@ Station::~Station() { stop(); }
 
 bool Station::start(std::string& error) {
     if (started_) return true;
+    if (std::fabs(link_->rate() - core_.rate()) > 0.5) {
+        error = "the radio link runs at " + std::to_string(static_cast<int>(link_->rate())) + " samples a second, the profile at " +
+                std::to_string(static_cast<int>(core_.rate()));
+        return false;
+    }
     quit_ = false;
     if (!link_->startReceive(
             [this](const float* x, std::size_t n) {

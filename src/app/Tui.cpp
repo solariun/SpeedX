@@ -111,7 +111,7 @@ int runTui(Settings& settings, const std::string& path) {
     Waterfall waterfall;
     waterfall.low = -100;
     waterfall.high = -30;
-    Panel wfBox("Received audio 0-6 kHz  (the profile's band marked)"), tlBox("Heard and sent, last 2 minutes"), logBox("Log");
+    Panel wfBox("Received signal: audio 0-6 kHz, SDR 0 to half the rate  (the profile's band marked)"), tlBox("Heard and sent, last 2 minutes"), logBox("Log");
     Table stations;
     stations.title = "Stations";
     stations.addColumn("Station", 10);
@@ -141,7 +141,15 @@ int runTui(Settings& settings, const std::string& path) {
     int fPort = static_cast<int>(num(settings, "kiss_port")), fP = static_cast<int>(num(settings, "persistence"));
     bool fPty = yes(settings, "kiss_pty"), fFloor = yes(settings, "floor");
     const std::string profNow = get(settings, "profile");
-    int fProfile = profNow == "fm-voice" ? 1 : profNow == "fm-data" ? 2 : 0;
+    static const char* const kProfiles[] = {"hf2750", "fm-voice", "fm-data", "sdr-25", "sdr-50", "sdr-100"};
+    int fProfile = 0;
+    for (int i = 0; i < 6; ++i)
+        if (profNow == kProfiles[i]) fProfile = i;
+    int fRadio = get(settings, "radio") == "hackrf" ? 1 : 0;
+    double fFreqMHz = num(settings, "frequency") / 1e6, fRxGain = num(settings, "rx_gain"), fPpm = num(settings, "ppm");
+    std::string fSerial = get(settings, "hackrf_serial");
+    bool fTxAllowed = yes(settings, "tx_allowed"), fTxAmp = yes(settings, "tx_amp");
+    int fTxGain = static_cast<int>(num(settings, "tx_gain"));
     bool showSettings = false;
     Form form;
 
@@ -183,7 +191,7 @@ int runTui(Settings& settings, const std::string& path) {
         station->setTap([&inbox](const float* x, std::size_t n) {
             std::lock_guard<std::mutex> lock(inbox.mutex);
             inbox.audio.insert(inbox.audio.end(), x, x + n);
-            if (inbox.audio.size() > 96000) inbox.audio.erase(inbox.audio.begin(), inbox.audio.end() - 96000);
+            if (inbox.audio.size() > 600000) inbox.audio.erase(inbox.audio.begin(), inbox.audio.end() - 600000);  // (2 s at 252 kS/s)
         });
         tnc = openTnc(*station, settings, kissInfo, ptyLink, error);
         if (!tnc) {
@@ -210,7 +218,15 @@ int runTui(Settings& settings, const std::string& path) {
     auto apply = [&]() {
         Settings n = settings;
         n["callsign"] = fCall;
-        n["profile"] = fProfile == 1 ? "fm-voice" : fProfile == 2 ? "fm-data" : "hf2750";
+        n["profile"] = kProfiles[fProfile];
+        n["radio"] = fRadio ? "hackrf" : "sound";
+        n["frequency"] = fmt("%.0f", fFreqMHz * 1e6);
+        n["hackrf_serial"] = fSerial;
+        n["tx_allowed"] = fTxAllowed ? "yes" : "no";
+        n["tx_gain"] = std::to_string(fTxGain);
+        n["tx_amp"] = fTxAmp ? "yes" : "no";
+        n["rx_gain"] = fmt("%g", fRxGain);
+        n["ppm"] = fmt("%g", fPpm);
         n["input"] = fIn;
         n["output"] = fOut;
         n["ptt"] = fPtt;
@@ -236,7 +252,9 @@ int runTui(Settings& settings, const std::string& path) {
 
     form.section("Station")
         .text("Callsign", &fCall, "required to transmit")
-        .choice("Radio path", {"HF (SSB): hf2750", "FM microphone and speaker: fm-voice", "FM 9600 data port: fm-data"}, &fProfile)
+        .choice("Radio path", {"HF (SSB): hf2750", "FM microphone and speaker: fm-voice", "FM 9600 data port: fm-data", "SDR 25 kHz: sdr-25",
+                               "SDR 50 kHz: sdr-50", "SDR 100 kHz: sdr-100"}, &fProfile)
+        .choice("Radio", {"sound card (a transceiver)", "HackRF One"}, &fRadio)
         .section("Path to the air")
         .text("Audio in", &fIn, "default (speedx devices)")
         .text("Audio out", &fOut, "default")
@@ -245,6 +263,14 @@ int runTui(Settings& settings, const std::string& path) {
         .number("TX delay (s)", &fTxDelay, 0, 2, 0.01, 2)
         .number("TX tail (s)", &fTxTail, 0, 1, 0.01, 2)
         .number("TX watchdog (s)", &fMaxTx, 5, 600, 5, 0)
+        .section("HackRF")
+        .number("Frequency (MHz)", &fFreqMHz, 1, 6000, 0.001, 6)
+        .text("Serial (its end)", &fSerial, "empty: the first board")
+        .check("Transmit allowed (band filter, licence)", &fTxAllowed)
+        .number("TX gain (dB)", &fTxGain, 0, 47)
+        .check("TX amplifier (+14 dB)", &fTxAmp)
+        .number("RX gain (dB, -1 auto)", &fRxGain, -1, 116, 2, 0)
+        .number("Frequency error (ppm)", &fPpm, -100, 100, 0.1, 1)
         .section("KISS TNC")
         .number("TCP port (0: none)", &fPort, 0, 65535)
         .text("Listen on", &fBind, "127.0.0.1")
@@ -303,7 +329,7 @@ int runTui(Settings& settings, const std::string& path) {
     if (!startError.empty()) app.notify("not started: " + startError + "  (s: Settings)", 10, Tone::Bad);
     else if (!kissInfo.empty()) log.appendLine(kissInfo);
 
-    // the waterfall: 1024-point frames of the received audio, 0-6 kHz (128 bins)
+    // the waterfall: 1024-point frames of the received audio, 0-6 kHz (128 columns; an SDR profile: 0 to half its rate)
     speedx::Fft fft(1024);
     std::vector<std::complex<double> > buf(1024);
     std::vector<float> row(128), audio;
@@ -358,7 +384,16 @@ int runTui(Settings& settings, const std::string& path) {
                 buf[static_cast<std::size_t>(i)] = std::complex<double>(x * (0.5 - 0.5 * std::cos(2 * 3.14159265358979 * i / 1023)), 0);
             }
             fft.transform(buf);
-            for (int k = 0; k < 128; ++k) row[static_cast<std::size_t>(k)] = static_cast<float>(10 * std::log10(std::norm(buf[static_cast<std::size_t>(k)]) / 1024.0 + 1e-12));
+            {  // 128 columns over 0..span: 0-6 kHz of audio, or an SDR profile's whole real form (0 to half its rate)
+                const speedx::Profile* sp = speedx::profileNamed(get(settings, "profile"));
+                const double rate = sp ? sp->rate : 48000, span = sp && sp->iq ? rate / 2 : 6000;
+                const int per = std::max(1, static_cast<int>(span / rate * 1024 / 128 + 0.5));
+                for (int k = 0; k < 128; ++k) {
+                    double m = 0;
+                    for (int j = 0; j < per && k * per + j < 512; ++j) m = std::max(m, std::norm(buf[static_cast<std::size_t>(k * per + j)]));
+                    row[static_cast<std::size_t>(k)] = static_cast<float>(10 * std::log10(m / 1024.0 + 1e-12));
+                }
+            }
             waterfall.addRow(row);
             const double db = 10 * std::log10(pw / 1024 + 1e-12);
             level.set(0, db, fmt("%.0f dBFS", db));
@@ -366,7 +401,8 @@ int runTui(Settings& settings, const std::string& path) {
         waterfall.markers.clear();
         const speedx::Profile* pr = speedx::profileNamed(get(settings, "profile"));
         if (!pr) pr = &speedx::hf2750();
-        Plot::Marker lo = {pr->lowHz() / 6000, app.theme().dim, ""}, hi = {pr->highHz() / 6000, app.theme().dim, ""};
+        const double span = pr->iq ? pr->rate / 2.0 : 6000;
+        Plot::Marker lo = {pr->lowHz() / span, app.theme().dim, ""}, hi = {pr->highHz() / span, app.theme().dim, ""};
         waterfall.markers.push_back(lo);
         waterfall.markers.push_back(hi);
 

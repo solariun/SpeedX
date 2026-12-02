@@ -27,7 +27,15 @@ namespace {
 
 const Key kKeys[] = {
     {"callsign", "", "your callsign (required to transmit)"},
-    {"profile", "hf2750", "the radio path: hf2750 (SSB, HF), fm-voice (an FM radio's microphone and speaker), fm-data (its 9600 data port)"},
+    {"profile", "hf2750", "the radio path: hf2750 (SSB, HF), fm-voice (an FM radio's microphone and speaker), fm-data (its 9600 data port), sdr-25 / sdr-50 / sdr-100 (a HackRF, 25 / 50 / 100 kHz wide)"},
+    {"radio", "sound", "sound (a transceiver's sound card) | hackrf (a HackRF One: hf2750 as upper sideband, or an sdr-* profile)"},
+    {"frequency", "0", "HackRF: the dial in Hz (hf2750: the USB dial; sdr-*: the signal runs from here + 2/3/5 kHz up)"},
+    {"hackrf_serial", "", "HackRF: the end of the board's serial number (empty: the first)"},
+    {"tx_allowed", "no", "HackRF: transmitting allowed (yes/no; also needs a callsign). Use a band filter and transmit only where your licence allows"},
+    {"tx_gain", "0", "HackRF: transmit gain, 0..47 dB"},
+    {"tx_amp", "no", "HackRF: the +14 dB transmit amplifier (yes/no)"},
+    {"rx_gain", "-1", "HackRF: receive gain 0..116 dB (-1: automatic)"},
+    {"ppm", "0", "HackRF: the board's frequency error"},
     {"input", "", "sound input device (name, part of one, or id; empty: the system's default)"},
     {"output", "", "sound output device (as input)"},
     {"ptt", "vox", "vox | rts:PORT | dtr:PORT | rtsdtr:PORT (add :inv) | civ:PORT[:ADDR[:BAUD]] | yaesu:PORT[:BAUD] | kenwood:PORT[:BAUD]"},
@@ -141,14 +149,35 @@ std::unique_ptr<sxlive::Station> openStation(const Settings& s, std::string& err
     ls.txDelay = num(s, "tx_delay");
     ls.txTail = num(s, "tx_tail");
     ls.maxTxSeconds = num(s, "max_tx_seconds");
+    const speedx::Profile* prof = speedx::profileNamed(get(s, "profile"));
+    if (!prof) {
+        error = "profile \"" + get(s, "profile") + "\": hf2750, fm-voice, fm-data, sdr-25, sdr-50 or sdr-100";
+        return std::unique_ptr<sxlive::Station>();
+    }
+    ls.kind = get(s, "radio");
+    if (ls.kind == "hackrf") {
+        if (prof != &speedx::hf2750() && !prof->iq) {
+            error = "a HackRF carries hf2750 (as upper sideband) or an sdr-* profile; fm-voice and fm-data need an FM radio's sound card";
+            return std::unique_ptr<sxlive::Station>();
+        }
+        ls.dialHz = num(s, "frequency");
+        ls.hackrfSerial = get(s, "hackrf_serial");
+        ls.txAllowed = yes(s, "tx_allowed") && !get(s, "callsign").empty();
+        ls.txGainDb = static_cast<int>(num(s, "tx_gain"));
+        ls.txAmp = yes(s, "tx_amp");
+        ls.rxGainDb = num(s, "rx_gain");
+        ls.ppm = num(s, "ppm");
+        if (prof->iq) {
+            ls.iqRate = prof->rate;
+            ls.iqTransitionHz = 1.6 * prof->lowHz();
+        }
+    } else if (prof->iq) {
+        error = "the sdr-* profiles need radio = hackrf";
+        return std::unique_ptr<sxlive::Station>();
+    }
     std::unique_ptr<radio::Link> link = radio::makeLink(ls, error);
     if (!link) return std::unique_ptr<sxlive::Station>();
     sxlive::Config c;
-    const speedx::Profile* prof = speedx::profileNamed(get(s, "profile"));
-    if (!prof || prof->iq) {  // (the SDR profiles need an IQ radio link: not yet)
-        error = "profile \"" + get(s, "profile") + "\": hf2750, fm-voice or fm-data";
-        return std::unique_ptr<sxlive::Station>();
-    }
     c.setProfile(*prof);
     c.link.callsign = get(s, "callsign");
     c.link.persistence = static_cast<int>(num(s, "persistence"));

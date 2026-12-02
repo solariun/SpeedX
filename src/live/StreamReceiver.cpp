@@ -26,8 +26,8 @@ const double kMargin = 0.15;  // s of audio either side of a burst's span when i
 namespace {
 
 // RBJ cookbook Butterworth sections (Q = 0.7071).
-void design(double f, bool high, double& b0, double& b1, double& b2, double& a1, double& a2) {
-    const double w = 2 * 3.14159265358979323846 * f / 48000.0, cw = std::cos(w), al = std::sin(w) / (2 * 0.70710678);
+void design(double f, double rate, bool high, double& b0, double& b1, double& b2, double& a1, double& a2) {
+    const double w = 2 * 3.14159265358979323846 * f / rate, cw = std::cos(w), al = std::sin(w) / (2 * 0.70710678);
     const double a0 = 1 + al;
     if (high) b0 = (1 + cw) / 2, b1 = -(1 + cw), b2 = (1 + cw) / 2;
     else b0 = (1 - cw) / 2, b1 = 1 - cw, b2 = (1 - cw) / 2;
@@ -39,11 +39,11 @@ void design(double f, bool high, double& b0, double& b1, double& b2, double& a1,
 }  // namespace
 
 StreamReceiver::StreamReceiver(const Config& c)
-    : cfg_(c), total_(0), lastLook_(0), lastFloorLook_(0), phy_(*c.profile), ofdm_(*c.profile), shortPower_(0), noiseFloor_(-1), deafUntil_(-1) {
+    : cfg_(c), rate_(c.profile->rate), total_(0), lastLook_(0), lastFloorLook_(0), phy_(*c.profile), ofdm_(*c.profile), shortPower_(0), noiseFloor_(-1), deafUntil_(-1) {
     for (int i = 0; i < 2; ++i) {
         Biquad h = {0, 0, 0, 0, 0, 0, 0, 0, 0}, l = h;
-        design(c.profile->lowHz() + 50, true, h.b0, h.b1, h.b2, h.a1, h.a2);
-        design(c.profile->highHz() - 50, false, l.b0, l.b1, l.b2, l.a1, l.a2);
+        design(c.profile->lowHz() + 50, c.profile->rate, true, h.b0, h.b1, h.b2, h.a1, h.a2);
+        design(c.profile->highHz() - 50, c.profile->rate, false, l.b0, l.b1, l.b2, l.a1, l.a2);
         hp_[i] = h;
         lp_[i] = l;
     }
@@ -54,13 +54,13 @@ void StreamReceiver::push(const float* x, std::size_t n) {
         ring_.push_back(x[i]);
         // energy: 20 ms average power, against a floor that follows the quietest level (rises slowly)
         const double v = lp_[1].run(lp_[0].run(hp_[1].run(hp_[0].run(x[i]))));
-        shortPower_ += (v * v - shortPower_) / (0.02 * kRate);
+        shortPower_ += (v * v - shortPower_) / (0.02 * rate_);
         // the floor: the first 20 ms seed it, then it follows the quietest level, rising e-fold in 2 s
-        if (total_ + static_cast<long long>(i) < static_cast<long long>(0.02 * kRate)) noiseFloor_ = std::max(shortPower_, 1e-12);
-        else noiseFloor_ = std::min(noiseFloor_ * (1 + 1.0 / (2.0 * kRate)), std::max(shortPower_, 1e-12));
+        if (total_ + static_cast<long long>(i) < static_cast<long long>(0.02 * rate_)) noiseFloor_ = std::max(shortPower_, 1e-12);
+        else noiseFloor_ = std::min(noiseFloor_ * (1 + 1.0 / (2.0 * rate_)), std::max(shortPower_, 1e-12));
     }
     total_ += static_cast<long long>(n);
-    const std::size_t keep = static_cast<std::size_t>(cfg_.keepSeconds * kRate);
+    const std::size_t keep = static_cast<std::size_t>(cfg_.keepSeconds * rate_);
     while (ring_.size() > keep) ring_.pop_front();
 }
 
@@ -68,13 +68,13 @@ void StreamReceiver::pushDeaf(std::size_t n) {
     ring_.insert(ring_.end(), n, 0.0f);
     total_ += static_cast<long long>(n);
     deafUntil_ = now();
-    const std::size_t keep = static_cast<std::size_t>(cfg_.keepSeconds * kRate);
+    const std::size_t keep = static_cast<std::size_t>(cfg_.keepSeconds * rate_);
     while (ring_.size() > keep) ring_.pop_front();
 }
 
 speedx::Audio StreamReceiver::slice(double from, double to) const {
     const long long first = total_ - static_cast<long long>(ring_.size());
-    long long a = static_cast<long long>(std::floor(from * kRate)), b = static_cast<long long>(std::ceil(to * kRate));
+    long long a = static_cast<long long>(std::floor(from * rate_)), b = static_cast<long long>(std::ceil(to * rate_));
     a = std::max(a, first);
     b = std::min(b, total_);
     speedx::Audio out;
@@ -138,11 +138,11 @@ void StreamReceiver::lookFloor() {
 
 std::vector<sxlink::Rx> StreamReceiver::poll() {
     std::vector<sxlink::Rx> out;
-    if (total_ - lastLook_ >= static_cast<long long>(cfg_.hop * kRate)) {
+    if (total_ - lastLook_ >= static_cast<long long>(cfg_.hop * rate_)) {
         lastLook_ = total_;
         lookOfdm();
     }
-    if (cfg_.floor && cfg_.profile == &speedx::hf2750() && total_ - lastFloorLook_ >= static_cast<long long>(cfg_.floorHop * kRate)) {
+    if (cfg_.floor && cfg_.profile == &speedx::hf2750() && total_ - lastFloorLook_ >= static_cast<long long>(cfg_.floorHop * rate_)) {
         lastFloorLook_ = total_;
         lookFloor();
     }

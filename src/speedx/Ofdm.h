@@ -130,7 +130,8 @@ class Modulator {
 public:
     explicit Modulator(const Profile& p = hf2750());
     const Profile& profile() const { return *p_; }
-    // A burst as audio (peak `amplitude`).  false + error when the level is
+    // A burst as audio (peak `amplitude`; an SDR profile: its real form, the
+    // IQ's real part at its rate).  false + error when the level is
     // unknown, there are 0 or more than 63 codewords, or one is too long.
     bool burst(const Header& h, const std::vector<Codeword>& codewords, Audio& out, std::string& error, float amplitude = 0.5f) const;
     // A short burst (about 0.48 s): the header (level 2, 0 codewords) and
@@ -168,7 +169,8 @@ public:
     explicit Demodulator(const Profile& p = hf2750());
     const Profile& profile() const;
     ~Demodulator();
-    // Every burst in x (48 kHz audio), in order.
+    // Every burst in x, in order: audio at the profile's rate (48 kHz), or for an SDR
+    // profile its real form (the IQ's real part, the band wholly above 0 Hz).
     std::vector<Burst> receive(const Audio& x) const;
     // Every burst in complex baseband (an SDR profile, at its rate).
     std::vector<Burst> receiveIQ(const IQ& x) const;

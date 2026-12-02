@@ -17,7 +17,7 @@ PREFIX ?= /usr/local
 
 UNAME := $(shell uname -s)
 ifeq ($(UNAME),Darwin)
-  SYSLIBS := -framework CoreAudio -framework AudioToolbox -framework CoreFoundation
+  SYSLIBS := -framework CoreAudio -framework AudioToolbox -framework CoreFoundation -framework IOKit
 else
   SYSLIBS := -pthread
 endif
@@ -27,6 +27,8 @@ LINK_SRCS   := $(wildcard src/link/*.cpp)
 SIM_SRCS    := $(wildcard src/sim/*.cpp)
 AUDIO_SRCS  := $(wildcard src/audio/*.cpp)
 RADIO_SRCS  := $(wildcard src/radio/*.cpp)
+USB_SRCS    := $(wildcard src/usb/*.cpp)
+HACKRF_SRCS := $(wildcard src/hackrf/*.cpp)
 LIVE_SRCS   := $(wildcard src/live/*.cpp)
 APP_SRCS    := $(wildcard src/app/*.cpp)
 GFX_SRCS    := $(wildcard $(GRAPHICX)/src/*.cpp)
@@ -36,10 +38,12 @@ LIB_LINK   := build/lib/libspeedx-link.a
 LIB_SIM    := build/lib/libspeedx-sim.a
 LIB_AUDIO  := build/lib/libspeedx-audio.a
 LIB_RADIO  := build/lib/libspeedx-radio.a
+LIB_USB    := build/lib/libspeedx-usb.a
+LIB_HACKRF := build/lib/libspeedx-hackrf.a
 LIB_LIVE   := build/lib/libspeedx-live.a
 LIB_GFX    := build/lib/libgraphicx.a
 # (link order: users before what they use)
-LIBS := $(LIB_LIVE) $(LIB_LINK) $(LIB_SPEEDX) $(LIB_SIM) $(LIB_RADIO) $(LIB_AUDIO)
+LIBS := $(LIB_LIVE) $(LIB_LINK) $(LIB_SPEEDX) $(LIB_SIM) $(LIB_RADIO) $(LIB_HACKRF) $(LIB_USB) $(LIB_AUDIO)
 
 TOOLS := $(patsubst tools/%.cpp,bin/%,$(wildcard tools/*.cpp))
 
@@ -68,6 +72,8 @@ $(eval $(call LIBRULE,$(LIB_LINK),$(LINK_SRCS)))
 $(eval $(call LIBRULE,$(LIB_SIM),$(SIM_SRCS)))
 $(eval $(call LIBRULE,$(LIB_AUDIO),$(AUDIO_SRCS)))
 $(eval $(call LIBRULE,$(LIB_RADIO),$(RADIO_SRCS)))
+$(eval $(call LIBRULE,$(LIB_USB),$(USB_SRCS)))
+$(eval $(call LIBRULE,$(LIB_HACKRF),$(HACKRF_SRCS)))
 $(eval $(call LIBRULE,$(LIB_LIVE),$(LIVE_SRCS)))
 
 $(LIB_GFX): $(patsubst $(GRAPHICX)/%.cpp,build/gfx/%.o,$(GFX_SRCS))

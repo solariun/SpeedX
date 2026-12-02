@@ -67,6 +67,7 @@ public:
     // A burst to send now (its audio), false when nothing; tx gets what it is.
     bool next(speedx::Audio& out, sxlink::Tx* tx = 0);
     double now() const { return rx_.now(); }
+    double rate() const { return rx_.rate(); }  // samples a second (the profile's)
     bool transmitting() const { return now() < txEnd_; }
     unsigned heard() const { return heard_; }
     // The bursts heard since the last call (for a display).

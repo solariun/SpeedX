@@ -161,14 +161,14 @@ bool headerFromBits(const std::vector<std::uint8_t>& b, Header& h) {
 }
 
 // Only the signal's band kept: the noise outside it would otherwise blind the preamble detectors.
-std::vector<std::complex<double> > analyticOf(const Audio& x, double lo, double hi) {
+std::vector<std::complex<double> > analyticOf(const Audio& x, double lo, double hi, double rate) {
     std::size_t N = 1;
     while (N < x.size()) N <<= 1;
     std::vector<std::complex<double> > a(N, std::complex<double>(0, 0));
     for (std::size_t i = 0; i < x.size(); ++i) a[i] = std::complex<double>(x[i], 0);
     Fft fft(N);
     fft.transform(a, false);
-    const double hz = 48000.0 / static_cast<double>(N);
+    const double hz = rate / static_cast<double>(N);
     for (std::size_t k = 0; k < N; ++k) {
         const double f = static_cast<double>(k) * hz;
         a[k] = k < N / 2 && f >= lo && f <= hi ? a[k] * 2.0 : std::complex<double>(0, 0);

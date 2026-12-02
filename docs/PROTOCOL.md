@@ -342,7 +342,7 @@ it transmits, it hears silence and the clock goes on. Live ACK gap 0.5 s, grace 
 | X3 | HF-2750 OFDM levels 2–14 and floor levels F0–F4 | done, measured (docs/RESULTS.md) |
 | X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ, sessions (CALL / ACCEPT / RESET / BYE) (§5.2) | done |
 | X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | FM-Voice, FM-Data, SDR-25/50/100 built and measured (docs/RESULTS.md), each with its ladder; clip-and-filter on every OFDM burst; HF-2300, HF-500, Robust to do |
-| X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | done for the sound card, headless and TUI (`speedx run`, `speedx tui`, `libspeedx-live`), profile hf2750, fm-voice or fm-data; the SDR (IQ) link next |
+| X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | done for the sound card, headless and TUI (`speedx run`, `speedx tui`, `libspeedx-live`), every profile; the HackRF One directly (SSB for hf2750, IQ for sdr-25/50/100) |
 | X7 | This document becomes the full bit-exact specification | to do |
 
 ## 8. Decisions (approved by Gustavo)

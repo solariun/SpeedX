@@ -11,7 +11,8 @@
 //  decoded once, as soon as its end has arrived, so a station can answer it
 //  within its ACK gap.
 //
-//    push()  appends audio (48 kHz mono); the stream's clock is the number
+//    push()  appends audio (mono, at the profile's rate: 48 kHz, or an SDR
+//            profile's real form at its own); the stream's clock is the number
 //            of samples pushed (seconds since the first one).
 //    poll()  every `hop` seconds of new audio, looks for bursts beginning:
 //            the OFDM preamble and header (in the last hop + 0.45 s) and
@@ -60,12 +61,13 @@ public:
     void pushDeaf(std::size_t n);
     std::vector<sxlink::Rx> poll();
     bool busy() const;
-    double now() const { return static_cast<double>(total_) / kRate; }
+    double now() const { return static_cast<double>(total_) / rate_; }
+    // Samples a second: the profile's rate (48 kHz; an SDR profile's real form at its own).
+    double rate() const { return rate_; }
     // Bursts found and not yet decoded (for a display).
     std::size_t pending() const { return pending_.size(); }
 
 private:
-    static const int kRate = 48000;
     struct Pending {
         double start, end;  // stream seconds
         bool floor, isShort, needHeader;
@@ -78,6 +80,7 @@ private:
     void add(const Pending& p);
 
     Config cfg_;
+    double rate_;              // the profile's rate
     std::deque<float> ring_;   // the last keepSeconds
     long long total_;          // samples pushed
     long long lastLook_, lastFloorLook_;
