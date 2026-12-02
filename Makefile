@@ -5,11 +5,14 @@
 #  make            the libraries (build/lib), the speedx program and the tools (bin)
 #  make test       every tests/test_*.cpp
 #  make install    bin/speedx to $(PREFIX)/bin (default /usr/local)
-#  Variables: CXX, CXXFLAGS, PREFIX, AX25TK=path (default external/AX25Toolkit:
+#  Variables: CXX, CXXFLAGS, PREFIX, GRAPHICX=path (default external/Graphicx:
+#  the TUI's widgets), AX25TK=path (default external/AX25Toolkit:
 #  only tests/test_ax25.cpp needs it; skipped when it is missing)
 # ============================================================================
+GRAPHICX ?= external/Graphicx
 CXXFLAGS ?= -O2
 CXXFLAGS += -std=c++11 -Wall -Wextra -Wpedantic -MMD -MP -Isrc -pthread
+APPFLAGS := -I$(GRAPHICX)/include -isystem $(GRAPHICX)/third_party
 PREFIX ?= /usr/local
 
 UNAME := $(shell uname -s)
@@ -26,6 +29,7 @@ AUDIO_SRCS  := $(wildcard src/audio/*.cpp)
 RADIO_SRCS  := $(wildcard src/radio/*.cpp)
 LIVE_SRCS   := $(wildcard src/live/*.cpp)
 APP_SRCS    := $(wildcard src/app/*.cpp)
+GFX_SRCS    := $(wildcard $(GRAPHICX)/src/*.cpp)
 
 LIB_SPEEDX := build/lib/libspeedx.a
 LIB_LINK   := build/lib/libspeedx-link.a
@@ -33,6 +37,7 @@ LIB_SIM    := build/lib/libspeedx-sim.a
 LIB_AUDIO  := build/lib/libspeedx-audio.a
 LIB_RADIO  := build/lib/libspeedx-radio.a
 LIB_LIVE   := build/lib/libspeedx-live.a
+LIB_GFX    := build/lib/libgraphicx.a
 # (link order: users before what they use)
 LIBS := $(LIB_LIVE) $(LIB_LINK) $(LIB_SPEEDX) $(LIB_SIM) $(LIB_RADIO) $(LIB_AUDIO)
 
@@ -48,7 +53,7 @@ else
 endif
 TESTS := $(patsubst tests/%.cpp,bin/%,$(filter-out $(TESTS_SKIP),$(wildcard tests/test_*.cpp)))
 
-.PHONY: all libs tools test install clean
+.PHONY: all libs tools test install clean check-no-render
 all: libs bin/speedx tools
 libs: $(LIBS)
 tools: $(TOOLS)
@@ -65,11 +70,23 @@ $(eval $(call LIBRULE,$(LIB_AUDIO),$(AUDIO_SRCS)))
 $(eval $(call LIBRULE,$(LIB_RADIO),$(RADIO_SRCS)))
 $(eval $(call LIBRULE,$(LIB_LIVE),$(LIVE_SRCS)))
 
+$(LIB_GFX): $(patsubst $(GRAPHICX)/%.cpp,build/gfx/%.o,$(GFX_SRCS))
+	@mkdir -p $(dir $@)
+	rm -f $@ && ar rcs $@ $^
+
+build/gfx/%.o: $(GRAPHICX)/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(APPFLAGS) -c $< -o $@
+
+build/src/app/%.o: src/app/%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(APPFLAGS) -c $< -o $@
+
 build/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-bin/speedx: $(patsubst %.cpp,build/%.o,$(APP_SRCS)) $(LIBS)
+bin/speedx: $(patsubst %.cpp,build/%.o,$(APP_SRCS)) $(LIBS) $(LIB_GFX)
 	@mkdir -p bin
 	$(CXX) $(CXXFLAGS) $^ $(SYSLIBS) -o $@
 
@@ -91,8 +108,14 @@ bin/%: build/tools/%.o $(LIBS)
 	@mkdir -p bin
 	$(CXX) $(CXXFLAGS) $^ $(SYSLIBS) -o $@
 
-test: $(TESTS)
+test: $(TESTS) check-no-render
 	@set -e; for t in $(TESTS); do echo "== $$t"; ./$$t | tail -2; done
+
+# The program draws nothing itself: every cell comes from Graphicx widgets.
+check-no-render:
+	@if grep -nE '\b(Painter|Canvas|Surface|DotCanvas)\b|: *public +(gfx::ui::)?Widget\b|onDrawBackground|onDrawOverlay|onLayout' src/app/*.cpp src/app/*.h 2>/dev/null; then \
+	  echo "check-no-render: drawing code in src/app (use Graphicx widgets and layouts)"; exit 1; \
+	else echo "check-no-render: src/app has no drawing code"; fi
 
 install: bin/speedx
 	install -d $(PREFIX)/bin

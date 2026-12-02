@@ -67,6 +67,19 @@ speedx run --callsign N0CALL --input "USB Audio CODEC" --output "USB Audio CODEC
 speedx decode recording.wav
 ```
 
+```bash
+speedx tui
+```
+
+`tui` is `run` in a terminal interface (Graphicx widgets): the received spectrum and
+level, the stations (session, rate, the SNR each reports, margin, what is queued and in
+flight), every burst heard and sent on a 2-minute timeline, a log with the datagrams
+delivered, and the settings as a form (Apply saves and restarts the station); `t` sends
+a text to everyone (an AX.25 UI frame to CQ), `c` closes a station's session.
+
+![speedx tui](docs/img/tui-main.png)
+![speedx tui: settings](docs/img/tui-settings.png)
+
 `run` listens all the time, decodes each burst as soon as it ends, answers within its
 ACK gap, and serves KISS on TCP (`kiss_port`, default 8001 on 127.0.0.1) and, with
 `--kiss_pty yes`, on a pseudo-terminal linked at `/tmp/speedx-kiss` — so AX.25 programs

@@ -13,6 +13,9 @@
 //    speedx run [--key value ...]   on air (--for S: for S seconds): the link and a KISS TNC (TCP
 //                                   and/or a pseudo-terminal), headless,
 //                                   a status line every status_seconds
+//    speedx tui [--key value ...]   the same in a terminal interface (Graphicx):
+//                                   stations, bursts heard and sent, the
+//                                   received spectrum, settings to edit
 //    speedx decode FILE.wav         every burst in a 48 kHz recording
 //    speedx config                  the settings in use, as INI
 //
@@ -43,131 +46,30 @@
 #include "link/Ladder.h"
 #include "live/Station.h"
 #include "radio/LinkFactory.h"
+#include "Settings.h"
+#include "Tui.h"
 
 namespace {
 
+using namespace app;
+
 std::atomic<bool> g_quit(false);
 void onSignal(int) { g_quit = true; }
-
-// ---- settings -------------------------------------------------------------------------------------
-
-struct Key {
-    const char* name;
-    const char* value;  // default
-    const char* help;
-};
-const Key kKeys[] = {
-    {"callsign", "", "your callsign (required to transmit)"},
-    {"input", "", "sound input device (name, part of one, or id; empty: the system's default)"},
-    {"output", "", "sound output device (as input)"},
-    {"ptt", "vox", "vox | rts:PORT | dtr:PORT | rtsdtr:PORT (add :inv) | civ:PORT[:ADDR[:BAUD]] | yaesu:PORT[:BAUD] | kenwood:PORT[:BAUD]"},
-    {"drive", "0.8", "audio level sent, 0..1"},
-    {"tx_delay", "0.05", "seconds from keying to the first sample"},
-    {"tx_tail", "0.03", "seconds from the last sample to unkeying"},
-    {"max_tx_seconds", "120", "PTT watchdog"},
-    {"kiss_port", "8001", "KISS over TCP port (0: none)"},
-    {"kiss_bind", "127.0.0.1", "address the KISS port listens on"},
-    {"kiss_pty", "no", "also a KISS pseudo-terminal (yes/no)"},
-    {"kiss_link", "/tmp/speedx-kiss", "a symlink to the pseudo-terminal (empty: none)"},
-    {"persistence", "128", "KISS P, 0..255"},
-    {"slot_time", "0.1", "seconds"},
-    {"ack_gap", "0.5", "seconds from a burst's end to its ACK"},
-    {"max_burst", "4", "seconds of data a burst"},
-    {"floor", "yes", "use and listen for the floor levels (yes/no)"},
-    {"status_seconds", "10", "a status line every this many seconds (0: none)"},
-};
-
-typedef std::map<std::string, std::string> Settings;
-
-std::string configPath(const Settings& cmd) {
-    Settings::const_iterator c = cmd.find("config");
-    if (c != cmd.end()) return c->second;
-    if (const char* e = std::getenv("SPEEDX_CONFIG")) return e;
-    const char* home = std::getenv("HOME");
-    return std::string(home ? home : ".") + "/.config/speedx/speedx.ini";
-}
-
-bool known(const std::string& k) {
-    for (std::size_t i = 0; i < sizeof kKeys / sizeof kKeys[0]; ++i)
-        if (k == kKeys[i].name) return true;
-    return false;
-}
-
-std::string trim(const std::string& s) {
-    const std::size_t a = s.find_first_not_of(" \t\r"), b = s.find_last_not_of(" \t\r");
-    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
-}
-
-bool readIni(const std::string& path, Settings& s, std::string& error) {
-    std::ifstream f(path.c_str());
-    if (!f) return true;  // (no file: the defaults)
-    std::string line;
-    int n = 0;
-    while (std::getline(f, line)) {
-        ++n;
-        line = trim(line);
-        if (line.empty() || line[0] == '#' || line[0] == ';' || line[0] == '[') continue;
-        const std::size_t eq = line.find('=');
-        const std::string k = trim(line.substr(0, eq)), v = eq == std::string::npos ? std::string() : trim(line.substr(eq + 1));
-        if (eq == std::string::npos || !known(k)) {
-            error = path + ":" + std::to_string(n) + ": unknown setting \"" + k + "\"";
-            return false;
-        }
-        s[k] = v;
-    }
-    return true;
-}
-
-bool writeIni(const std::string& path, const Settings& s, std::string& error) {
-    const std::size_t slash = path.rfind('/');
-    if (slash != std::string::npos) {
-        std::string dir = path.substr(0, slash), part;
-        std::stringstream ss(dir);
-        std::string acc = dir[0] == '/' ? "" : ".";
-        while (std::getline(ss, part, '/')) {
-            if (part.empty()) continue;
-            acc += "/" + part;
-            ::mkdir(acc.c_str(), 0755);
-        }
-    }
-    std::ofstream f(path.c_str());
-    if (!f) {
-        error = "cannot write " + path;
-        return false;
-    }
-    f << "# speedx settings\n[speedx]\n";
-    for (std::size_t i = 0; i < sizeof kKeys / sizeof kKeys[0]; ++i) {
-        Settings::const_iterator v = s.find(kKeys[i].name);
-        f << "# " << kKeys[i].help << "\n" << kKeys[i].name << " = " << (v == s.end() ? kKeys[i].value : v->second) << "\n";
-    }
-    return true;
-}
-
-std::string get(const Settings& s, const char* k) {
-    Settings::const_iterator v = s.find(k);
-    if (v != s.end()) return v->second;
-    for (std::size_t i = 0; i < sizeof kKeys / sizeof kKeys[0]; ++i)
-        if (std::string(kKeys[i].name) == k) return kKeys[i].value;
-    return std::string();
-}
-double num(const Settings& s, const char* k) { return std::atof(get(s, k).c_str()); }
-bool yes(const Settings& s, const char* k) {
-    const std::string v = get(s, k);
-    return v == "yes" || v == "true" || v == "1" || v == "on";
-}
 
 void usage() {
     std::printf(
         "speedx - the SpeedX modem on a transceiver's sound card\n\n"
         "  speedx devices                 list sound devices\n"
         "  speedx run [--key value ...]   on air: the link and a KISS TNC (Ctrl-C stops)\n"
+        "  speedx tui [--key value ...]   the same, in a terminal interface (stations, bursts, settings)\n"
         "  speedx decode FILE.wav         every SpeedX burst in a 48 kHz recording\n"
         "  speedx config [--key value]    print the settings in use (as INI)\n\n"
         "  --config PATH   settings file (default ~/.config/speedx/speedx.ini, or $SPEEDX_CONFIG)\n"
         "  --save          write the settings (file + command line) back to it\n"
         "  --for SECONDS   run: stop after this long (default: until Ctrl-C)\n\nSettings:\n");
-    for (std::size_t i = 0; i < sizeof kKeys / sizeof kKeys[0]; ++i)
-        std::printf("  --%-15s %s (default \"%s\")\n", kKeys[i].name, kKeys[i].help, kKeys[i].value);
+    std::size_t n = 0;
+    const Key* k = keys(n);
+    for (std::size_t i = 0; i < n; ++i) std::printf("  --%-15s %s (default \"%s\")\n", k[i].name, k[i].help, k[i].value);
 }
 
 // ---- commands -------------------------------------------------------------------------------------
@@ -179,22 +81,6 @@ int devices() {
         std::printf("%-40s %-6d %-6d %s%s%s\n", d[i].name.c_str(), d[i].inputChannels, d[i].outputChannels, d[i].id.c_str(),
                     d[i].defaultInput ? "  (default input)" : "", d[i].defaultOutput ? "  (default output)" : "");
     return 0;
-}
-
-std::string describe(const sxlink::Rx& r) {
-    static const char* kinds[] = {"data", "ACK", "broadcast", "control"};
-    char b[200];
-    std::snprintf(b, sizeof b, "%8.2f s  %s %-9s %03X -> %03X  %s %d  SNR %5.1f dB", r.end, r.floor ? "floor" : "OFDM ", kinds[r.burst.header.flags & 3],
-                  r.burst.header.source, r.burst.header.destination, r.floor ? "F" : "level", r.burst.header.level, r.burst.snrDb);
-    std::string s = b;
-    if (r.burst.header.codewords > 0) {
-        int ok = 0;
-        for (std::size_t i = 0; i < r.burst.codewords.size(); ++i) ok += r.burst.codewords[i].ok;
-        s += "  codewords " + std::to_string(ok) + "/" + std::to_string(r.burst.codewords.size());
-    } else {
-        s += r.burst.shortOk ? "  short" : "  short (lost)";
-    }
-    return s;
 }
 
 int decode(const std::string& path) {
@@ -229,54 +115,20 @@ int run(const Settings& s, double forSeconds) {
         std::fprintf(stderr, "no callsign: set one (--callsign N0CALL, or callsign = in %s); nothing is sent without it\n", configPath(s).c_str());
         return 2;
     }
-    radio::LinkSpec ls;
-    ls.input = get(s, "input");
-    ls.output = get(s, "output");
-    ls.ptt = get(s, "ptt");
-    ls.drive = static_cast<float>(num(s, "drive"));
-    ls.txDelay = num(s, "tx_delay");
-    ls.txTail = num(s, "tx_tail");
-    ls.maxTxSeconds = num(s, "max_tx_seconds");
-    std::unique_ptr<radio::Link> link = radio::makeLink(ls, error);
-    if (!link) {
+    std::unique_ptr<sxlive::Station> held = openStation(s, error);
+    if (!held) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
     }
-    sxlive::Config c;
-    c.link.callsign = call;
-    c.link.persistence = static_cast<int>(num(s, "persistence"));
-    c.link.slotTime = num(s, "slot_time");
-    c.link.ackGap = num(s, "ack_gap");
-    c.link.maxBurst = num(s, "max_burst");
-    c.receiver.floor = yes(s, "floor");
-    if (!c.receiver.floor) c.link.startRung = 5;  // (without the floor levels: start at the first OFDM one)
-    sxlive::Station station(std::move(link), c);
+    sxlive::Station& station = *held;
     station.setLog([](const std::string& line) { std::printf("%s\n", line.c_str()); std::fflush(stdout); });
-    // the KISS TNC: its engine calls run under the station's lock (station.with)
-    std::unique_ptr<sxlink::KissTnc> tnc;
-    station.with([&](sxlink::Engine& e) { tnc.reset(new sxlink::KissTnc(e)); });
-    const int port = static_cast<int>(num(s, "kiss_port"));
-    if (port > 0) {
-        if (!tnc->listenTcp(port, error, get(s, "kiss_bind"))) {
-            std::fprintf(stderr, "%s\n", error.c_str());
-            return 1;
-        }
-        std::printf("KISS over TCP on %s:%d\n", get(s, "kiss_bind").c_str(), tnc->tcpPort());
+    std::string info, ptyLink;
+    std::unique_ptr<sxlink::KissTnc> tnc = openTnc(station, s, info, ptyLink, error);
+    if (!tnc) {
+        std::fprintf(stderr, "%s\n", error.c_str());
+        return 1;
     }
-    std::string ptyLink;
-    if (yes(s, "kiss_pty")) {
-        std::string slave;
-        if (!tnc->openPty(slave, error)) {
-            std::fprintf(stderr, "%s\n", error.c_str());
-            return 1;
-        }
-        ptyLink = get(s, "kiss_link");
-        if (!ptyLink.empty()) {
-            ::unlink(ptyLink.c_str());
-            if (::symlink(slave.c_str(), ptyLink.c_str()) != 0) ptyLink.clear();
-        }
-        std::printf("KISS pseudo-terminal %s%s%s\n", slave.c_str(), ptyLink.empty() ? "" : " -> ", ptyLink.c_str());
-    }
+    if (!info.empty()) std::printf("%s\n", info.c_str());
     if (!station.start(error)) {
         std::fprintf(stderr, "%s\n", error.c_str());
         return 1;
@@ -374,10 +226,13 @@ int main(int argc, char** argv) {
         std::printf("settings written to %s\n", path.c_str());
     }
     if (cmd == "config") {
-        for (std::size_t i = 0; i < sizeof kKeys / sizeof kKeys[0]; ++i) std::printf("%s = %s\n", kKeys[i].name, get(s, kKeys[i].name).c_str());
+        std::size_t n = 0;
+        const Key* k = keys(n);
+        for (std::size_t i = 0; i < n; ++i) std::printf("%s = %s\n", k[i].name, get(s, k[i].name).c_str());
         return 0;
     }
     if (cmd == "run") return run(s, line.count("for") ? std::atof(line["for"].c_str()) : 0);
+    if (cmd == "tui") return runTui(s, path);
     std::fprintf(stderr, "unknown command \"%s\" (speedx help)\n", cmd.c_str());
     return 2;
 }

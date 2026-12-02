@@ -22,8 +22,11 @@
 //            header, has arrived).  When a burst's end has arrived, its span
 //            alone is decoded; poll() returns what was heard, each burst
 //            once, with its end on the stream's clock.
-//    busy()  a burst under way (found, not yet ended) or energy well above
-//            the noise floor: the link's carrier sense.
+//    busy()  a burst under way (found, not yet ended) or the energy in
+//            SpeedX's band (250-2800 Hz) busyDb over its floor: the link's
+//            carrier sense (measured in the band, a signal 12 dB over the
+//            noise in 2.5 kHz shows 12 dB, not the 2-3 dB it adds to the whole
+//            0-24 kHz).
 //
 //  Audio is kept for `keepSeconds` (enough for the longest burst).
 // ============================================================================
@@ -42,12 +45,12 @@ namespace sxlive {
 class StreamReceiver {
 public:
     struct Config {
-        Config() : hop(0.1), floorHop(0.5), floor(true), keepSeconds(45), busyDb(8) {}
+        Config() : hop(0.1), floorHop(0.5), floor(true), keepSeconds(45), busyDb(4) {}
         double hop;          // s of new audio between looks for OFDM bursts
         double floorHop;     // ... and for floor bursts (their preambles are long; only the end must be on time)
         bool floor;          // look for floor bursts too
         double keepSeconds;  // audio kept
-        double busyDb;       // energy over the noise floor that counts as busy
+        double busyDb;       // energy in SpeedX's band (250-2800 Hz) over its noise floor that counts as busy
     };
 
     explicit StreamReceiver(const Config& c = Config());
@@ -83,6 +86,16 @@ private:
     speedx::Demodulator ofdm_;
     speedx::FloorDemodulator floorDemod_;
     double shortPower_, noiseFloor_;
+    double deafUntil_;  // the end of the last stretch pushed deaf (stream seconds)
+    struct Biquad {
+        double b0, b1, b2, a1, a2, x1, x2, y1, y2;
+        double run(double x) {
+            const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1, x1 = x, y2 = y1, y1 = y;
+            return y;
+        }
+    };
+    Biquad hp_[2], lp_[2];  // the energy's band: two high-pass at 250 Hz, two low-pass at 2800 Hz
 };
 
 }  // namespace sxlive

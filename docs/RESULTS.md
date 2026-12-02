@@ -306,9 +306,16 @@ within the live ACK gap (0.5 s).
 | Case | Result |
 |---|---|
 | streaming receiver: OFDM data, OFDM ACK, floor data (3 codewords and 1), floor ACK, 1 s of noise between | 5 of 5 heard, each once; end times exact; each reported at most 0.16 s after its end |
-| 12 dB, 3 kB and 1 kB both ways | 36 s, 9 bursts (the first CALLs of the two stations collide: 3 timeouts) |
-| 3 dB, mid-latitude moderate fading, 1.5 kB | 53 s, 10 bursts |
-| −7 dB, 300 bytes over the floor levels | 56 s, 8 bursts, no timeouts |
+| 12 dB, 3 kB and 1 kB both ways | 15 s, 6 bursts, no timeouts (36 s and 3 timeouts before the carrier-sense fixes below) |
+| 3 dB, mid-latitude moderate fading, 1.5 kB | 57 s, 12 bursts, 1 timeout |
+| −7 dB, 300 bytes over the floor levels | 55 s, 8 bursts, no timeouts |
+
+Carrier-sense fixes (2026-12-02, later): the energy is measured in SpeedX's band
+(250-2800 Hz, two Butterworth sections each side; busy at 4 dB over its floor) — over the
+whole 0-24 kHz a signal 12 dB over the noise in 2.5 kHz added only 2-3 dB, so the second
+station did not hear the first's CALL and the two collided; and detections that would
+start while the station was deaf (its own transmission) are ignored — the edge of the
+silence looked like a preamble and kept the channel busy for seconds after each ACK.
 
 CPU: the streaming receiver on noise takes 24 % of one core with the floor levels on
 (8 % without). Found on the way: the carrier sense's noise floor started near zero and

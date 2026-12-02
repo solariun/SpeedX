@@ -79,6 +79,8 @@ public:
     // Accept, read and write, waiting at most timeoutMs for something to happen.
     void poll(int timeoutMs);
     std::size_t clients() const;
+    // Called with every datagram delivered to the clients too (a display).
+    void setTap(Engine::Deliver tap) { tap_ = tap; }
     unsigned framesIn() const { return framesIn_; }
     unsigned framesOut() const { return framesOut_; }
     unsigned refused() const { return refused_; }
@@ -101,6 +103,7 @@ private:
     int listenFd_, tcpPort_, ptySlave_;
     std::vector<Client> clients_;
     unsigned framesIn_, framesOut_, refused_;
+    Engine::Deliver tap_;
 };
 
 }  // namespace sxlink

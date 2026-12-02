@@ -106,7 +106,10 @@ bool ax25IsUi(const std::vector<std::uint8_t>& f) {
 }
 
 KissTnc::KissTnc(Engine& e) : engine_(e), listenFd_(-1), tcpPort_(0), ptySlave_(-1), framesIn_(0), framesOut_(0), refused_(0) {
-    engine_.setDeliver([this](unsigned, const std::vector<std::uint8_t>& d, bool) { toClients(d); });
+    engine_.setDeliver([this](unsigned from, const std::vector<std::uint8_t>& d, bool b) {
+        toClients(d);
+        if (tap_) tap_(from, d, b);
+    });
 }
 
 KissTnc::~KissTnc() {

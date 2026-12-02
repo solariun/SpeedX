@@ -23,13 +23,37 @@ const double kMargin = 0.15;  // s of audio either side of a burst's span when i
 
 }  // namespace
 
-StreamReceiver::StreamReceiver(const Config& c) : cfg_(c), total_(0), lastLook_(0), lastFloorLook_(0), shortPower_(0), noiseFloor_(-1) {}
+namespace {
+
+// RBJ cookbook Butterworth sections (Q = 0.7071).
+void design(double f, bool high, double& b0, double& b1, double& b2, double& a1, double& a2) {
+    const double w = 2 * 3.14159265358979323846 * f / 48000.0, cw = std::cos(w), al = std::sin(w) / (2 * 0.70710678);
+    const double a0 = 1 + al;
+    if (high) b0 = (1 + cw) / 2, b1 = -(1 + cw), b2 = (1 + cw) / 2;
+    else b0 = (1 - cw) / 2, b1 = 1 - cw, b2 = (1 - cw) / 2;
+    b0 /= a0, b1 /= a0, b2 /= a0;
+    a1 = -2 * cw / a0;
+    a2 = (1 - al) / a0;
+}
+
+}  // namespace
+
+StreamReceiver::StreamReceiver(const Config& c) : cfg_(c), total_(0), lastLook_(0), lastFloorLook_(0), shortPower_(0), noiseFloor_(-1), deafUntil_(-1) {
+    for (int i = 0; i < 2; ++i) {
+        Biquad h = {0, 0, 0, 0, 0, 0, 0, 0, 0}, l = h;
+        design(250, true, h.b0, h.b1, h.b2, h.a1, h.a2);
+        design(2800, false, l.b0, l.b1, l.b2, l.a1, l.a2);
+        hp_[i] = h;
+        lp_[i] = l;
+    }
+}
 
 void StreamReceiver::push(const float* x, std::size_t n) {
     for (std::size_t i = 0; i < n; ++i) {
         ring_.push_back(x[i]);
         // energy: 20 ms average power, against a floor that follows the quietest level (rises slowly)
-        shortPower_ += (static_cast<double>(x[i]) * x[i] - shortPower_) / (0.02 * kRate);
+        const double v = lp_[1].run(lp_[0].run(hp_[1].run(hp_[0].run(x[i]))));
+        shortPower_ += (v * v - shortPower_) / (0.02 * kRate);
         // the floor: the first 20 ms seed it, then it follows the quietest level, rising e-fold in 2 s
         if (total_ + static_cast<long long>(i) < static_cast<long long>(0.02 * kRate)) noiseFloor_ = std::max(shortPower_, 1e-12);
         else noiseFloor_ = std::min(noiseFloor_ * (1 + 1.0 / (2.0 * kRate)), std::max(shortPower_, 1e-12));
@@ -42,6 +66,7 @@ void StreamReceiver::push(const float* x, std::size_t n) {
 void StreamReceiver::pushDeaf(std::size_t n) {
     ring_.insert(ring_.end(), n, 0.0f);
     total_ += static_cast<long long>(n);
+    deafUntil_ = now();
     const std::size_t keep = static_cast<std::size_t>(cfg_.keepSeconds * kRate);
     while (ring_.size() > keep) ring_.pop_front();
 }
@@ -70,6 +95,8 @@ bool StreamReceiver::known(const Pending& p) const {
 }
 
 void StreamReceiver::add(const Pending& p) {
+    // a preamble cannot have been heard while deaf: what seems to start there is the edge of the silence
+    if (p.start < deafUntil_ + 0.1) return;
     if (!known(p)) pending_.push_back(p);
 }
 

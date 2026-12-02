@@ -5,7 +5,7 @@ within its ACK gap. Strict C++11, MIT. Used by the `speedx` program (src/app).
 
 | Part | Files | What |
 |---|---|---|
-| StreamReceiver | `StreamReceiver.h/.cpp` | audio in as it comes; finds bursts as they begin (OFDM every 0.1 s, floor preambles every 0.5 s), decodes each once when its end has arrived (within about 0.2 s), reports carrier (a burst under way, or energy over the noise floor) |
+| StreamReceiver | `StreamReceiver.h/.cpp` | audio in as it comes; finds bursts as they begin (OFDM every 0.1 s, floor preambles every 0.5 s), decodes each once when its end has arrived (within about 0.2 s), reports carrier (a burst under way, or energy in SpeedX's band over its noise floor; nothing that would start while the station was deaf) |
 | Core | `Station.h/.cpp` | the link engine, the streaming receiver and the transmitter on the received audio's clock, no threads: `receive()` audio, `next()` the burst to send |
 | Station | `Station.h/.cpp` | a Core on a `radio::Link` (a sound card and its PTT), with its threads; the engine reached under its lock (`with()`) |
 

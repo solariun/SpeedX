@@ -32,6 +32,7 @@ bool Core::next(speedx::Audio& out, sxlink::Tx* txOut) {
     for (std::size_t i = 0; i < rx.size(); ++i) {
         engine_.heard(rx[i], t);
         ++heard_;
+        if (heardLog_.size() < 64) heardLog_.push_back(rx[i]);
     }
     engine_.carrier(rx_.busy(), t);
     if (transmitting()) return false;
@@ -53,8 +54,11 @@ bool Station::start(std::string& error) {
     quit_ = false;
     if (!link_->startReceive(
             [this](const float* x, std::size_t n) {
-                std::lock_guard<std::mutex> lock(mutex_);
-                core_.receive(x, n);
+                {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    core_.receive(x, n);
+                }
+                if (tap_) tap_(x, n);
             },
             error))
         return false;
@@ -77,6 +81,16 @@ void Station::with(const std::function<void(sxlink::Engine&)>& f) {
     f(core_.engine());
 }
 
+bool Station::busy() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return core_.receiver().busy();
+}
+
+std::size_t Station::pending() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return core_.receiver().pending();
+}
+
 double Station::now() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return core_.now();
@@ -93,10 +107,17 @@ void Station::loop() {
         speedx::Audio audio;
         sxlink::Tx tx;
         bool send;
+        double start;
+        std::vector<sxlink::Rx> heard;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             send = core_.next(audio, &tx);
+            start = core_.now();
+            heard = core_.takeHeard();
         }
+        if (heard_)
+            for (std::size_t i = 0; i < heard.size(); ++i) heard_(heard[i]);
+        if (send && sent_) sent_(tx, start);
         if (!send) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
             continue;

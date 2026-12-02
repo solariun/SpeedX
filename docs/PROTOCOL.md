@@ -311,8 +311,11 @@ preambles (searched only where they end in the new audio); each tells its burst'
 level and length (a floor data burst of several codewords tells its length once its first
 codeword's span, which holds the header, has arrived). When a burst's end has arrived,
 its span alone is decoded — so each burst is decoded once, within about 0.2 s of its
-end. Carrier sense: a burst under way, or the 20 ms power more than 8 dB over a noise
-floor that follows the quietest level. The station's clock is the received audio's; while
+end. Carrier sense: a burst under way, or the 20 ms power in SpeedX's band (250-2800 Hz) more
+than 4 dB over a noise floor that follows the quietest level (measured in the band, a
+signal 12 dB over the noise in 2.5 kHz shows as such, not as the 2-3 dB it adds to the
+whole 0-24 kHz). Detections that would start while the station was deaf (its own
+transmission) are ignored: they are the edge of the silence. The station's clock is the received audio's; while
 it transmits, it hears silence and the clock goes on. Live ACK gap 0.5 s, grace 1 s.
 
 ## 6. Proving it
@@ -337,7 +340,7 @@ it transmits, it hears silence and the clock goes on. Live ACK gap 0.5 s, grace 
 | X3 | HF-2750 OFDM levels 2–14 and floor levels F0–F4 | done, measured (docs/RESULTS.md) |
 | X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ, sessions (CALL / ACCEPT / RESET / BYE) (§5.2) | done |
 | X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | to do, each measured |
-| X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | done for the sound card, headless (`speedx`, `libspeedx-live`); the TUI and the SDR link next |
+| X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | done for the sound card, headless and TUI (`speedx run`, `speedx tui`, `libspeedx-live`); the SDR link next |
 | X7 | This document becomes the full bit-exact specification | to do |
 
 ## 8. Decisions (approved by Gustavo)

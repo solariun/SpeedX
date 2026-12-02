@@ -63,6 +63,12 @@ public:
     double now() const { return rx_.now(); }
     bool transmitting() const { return now() < txEnd_; }
     unsigned heard() const { return heard_; }
+    // The bursts heard since the last call (for a display).
+    std::vector<sxlink::Rx> takeHeard() {
+        std::vector<sxlink::Rx> h;
+        h.swap(heardLog_);
+        return h;
+    }
 
 private:
     Config cfg_;
@@ -71,16 +77,28 @@ private:
     sxlink::Phy phy_;
     double txEnd_;
     unsigned heard_;
+    std::vector<sxlink::Rx> heardLog_;
 };
 
 class Station {
 public:
     // A line for a log: "heard", "sent", errors.
     typedef std::function<void(const std::string&)> Log;
+    // Each burst heard, each burst sent (with its start on the station's clock), the received audio:
+    // on the station's threads; keep them short.
+    typedef std::function<void(const sxlink::Rx&)> Heard;
+    typedef std::function<void(const sxlink::Tx&, double start)> Sent;
+    typedef std::function<void(const float*, std::size_t)> Tap;
 
     Station(std::unique_ptr<radio::Link> link, const Config& c);
     ~Station();
     void setLog(Log log) { log_ = log; }
+    void setHeard(Heard h) { heard_ = h; }
+    void setSent(Sent s) { sent_ = s; }
+    void setTap(Tap t) { tap_ = t; }
+    // The receiver: carrier sensed (a burst under way or energy), bursts found and awaited.
+    bool busy() const;
+    std::size_t pending() const;
     bool start(std::string& error);
     void stop();
     // Runs f on the engine under the station's lock (send, broadcast, peers, stats ...).
@@ -101,6 +119,9 @@ private:
     std::atomic<bool> quit_;
     bool started_;
     Log log_;
+    Heard heard_;
+    Sent sent_;
+    Tap tap_;
 };
 
 }  // namespace sxlive

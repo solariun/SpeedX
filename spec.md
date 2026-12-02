@@ -7,6 +7,7 @@ with every change.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | **X6: the TUI and carrier-sense fixes** (E11 updated, P2 narrowed): `speedx tui` (Graphicx, a submodule; `make check-no-render`): spectrum and level, stations table, timeline of bursts heard and sent, log with datagrams, settings form (Apply saves and restarts), text to everyone, close a session; `src/app/Settings` (settings, station and TNC shared by run and tui); `KissTnc::setTap`; Station hooks (heard, sent, audio tap, busy, pending). Fixed (Gustavo: "and fix"): the energy carrier sense now measures SpeedX's band only, so the second station hears the first's CALL and waits (no first-CALL collision); detections at the edge of a station's own transmission (deaf) are ignored. Live 12 dB, 3 kB + 1 kB both ways: 15 s, no timeouts (was 36 s, 3 timeouts). |
 | 2026-12-02 | **X6, SpeedX live** (E11, P2 narrowed): the `speedx` program (devices, run, decode, config; INI settings; KISS over TCP and a pseudo-terminal; `--for`); `src/live` (StreamReceiver: bursts found as they begin, decoded once at their end, carrier sense; Station: core on the received audio's clock and the threaded station on a sound card); `src/audio` and `src/radio` brought in (sound in and out, device lists, WAV/FLAC, PTT by serial line, Icom, Yaesu, Kenwood or VOX, the sound-card link; while transmitting it now delivers silence so the clock goes on); `FloorDemodulator::detect` (preambles only, in the newest audio; running sums; levels compared by coherence); `test_live` 4, `test_audio_io` 50. |
 | 2026-12-02 | **Sessions: the connect handshake** (D9, E9, P1 closed): control messages (header kind 3, 12-byte short bursts: CALL, ACCEPT, RESET, BYE with a session id and the sender's callsign); data only within a session, which `send()` opens by itself; the CALL walks down the floor levels when unanswered, the ACCEPT reports the SNR heard (the first rate); a new session starts both directions afresh, re-queuing whole the datagrams not known delivered; data without a session is answered RESET (a restarted station recovers); both calling at once: the lower hash keeps its CALL; BYE closes. API `connected`, `callsignOf`, `disconnect`; `test_link` 18. |
 | 2026-12-02 | **IR-HARQ in the link engine** (E8, P1 closed): codewords an ACK reports missing go next as increments (`kIncrement`), in order, first in the burst, by default up to 2 rungs faster at the same LDPC size; new codewords follow when the increments stay at the data's rung; the receiver keeps failed codewords' soft values (`SoftCodeword::keep`, `decode`). A codeword's sequence byte is its first slot's number. `tools/link-curve`; `test_link` 12, `test_link_audio` 5. Measured over real audio: never slower, up to 35 % faster (docs/RESULTS.md). |
@@ -36,7 +37,8 @@ with every change.
 | `src/speedx/` | physical layer: Ldpc, LdpcDesign, LdpcTables, Ofdm, Floor, Harq, Fft, Common |
 | `src/link/` | link layer: Ladder, Engine, Phy, Kiss |
 | `src/sim/` | channel simulator |
-| `src/live/`, `src/audio/`, `src/radio/`, `src/app/` | live station and streaming receiver; sound in and out; PTT and the sound-card link; the `speedx` program |
+| `src/live/`, `src/audio/`, `src/radio/`, `src/app/` | live station and streaming receiver; sound in and out; PTT and the sound-card link; the `speedx` program (run, tui, decode) |
+| `external/Graphicx` | submodule: the TUI's widgets |
 | `tools/` | speedx-curve, link-curve, ldpc-design, ldpc-curve |
 | `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25, test_live, test_audio_io |
 | `docs/PROTOCOL.md`, `docs/RESULTS.md` | the protocol (CC BY 4.0) and the measurements |
@@ -75,7 +77,7 @@ with every change.
 | # | Problem | Next step |
 |---|---|---|
 | P1 | Sessions have no authentication (anyone may CALL with any callsign) and no idle timeout; two stations starting at the same instant lose their first CALLs to each other (half duplex). | Optional HMAC on CALL / ACCEPT with a shared key (signed, not encrypted); an idle timeout; a random start delay. |
-| P2 | Live is shown on simulated audio and on this Mac's microphone, not yet between two radios; when two stations start sending to each other at once their first CALLs collide (3 timeouts at 12 dB); the receiver takes 24 % of a core on noise with the floor levels on. | Two radios on air (a cable first); a TUI (Graphicx) to watch it; an SDR link. |
+| P2 | Live is shown on simulated audio and on this Mac's microphone, not yet between two radios. On the microphone (room sound, not white noise) a preamble search sometimes fires: a burst "awaited" and the channel busy until it times out. The receiver takes 22 % of a core on noise with the floor levels on. | Two radios on air (a cable first), and tune the detection thresholds on real radio noise; an SDR link. |
 | P3 | No hidden-station protection. | Reservation carried by the receiver's ACK; measure on the model. |
 | P4 | z = 256 codewords use 93 % of their bytes for slots; floor ACKs are long (F0: 17.7 s). | Slots sized per codeword; shorter floor answers. |
 | P5 | 10-15 dB under fading measured with 8 bursts a point (0.93-0.95x). | Remeasure with more bursts; decision-directed estimation for the OFDM levels. |
