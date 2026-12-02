@@ -719,6 +719,135 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
         else cw.soft = cwLlr;
         out.codewords.push_back(cw);
     }
+    // Decision-directed: when codewords failed and others decoded (or the last symbol has filler), the decoded
+    // ones re-encoded and the filler are known cells as well as the pilots - many more points to follow the
+    // channel by.  The channel again from them, then the failed codewords again (twice at most).
+    if (!isShort && !(h.flags & kIncrement)) {
+        const std::vector<std::uint8_t> filler = bitSequence(kScrambleSeed ^ 0xA5A5u, L);
+        for (int pass = 0; pass < 2; ++pass) {
+            int failed = 0, decoded = 0;
+            for (std::size_t w = 0; w < out.codewords.size(); ++w) out.codewords[w].ok ? ++decoded : ++failed;
+            if (!failed || (!decoded && coded >= L)) break;
+            // the bits sent, where known
+            std::vector<std::vector<std::uint8_t> > tx(static_cast<std::size_t>(h.codewords));
+            for (int w = 0; w < h.codewords; ++w) {
+                const Codeword& cw = out.codewords[static_cast<std::size_t>(w)];
+                if (!cw.ok) continue;
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(K / 8), 0);
+                bytes[0] = static_cast<std::uint8_t>(cw.sequence & 0xFF);
+                bytes[1] = static_cast<std::uint8_t>(cw.data.size() >> 8);
+                bytes[2] = static_cast<std::uint8_t>(cw.data.size() & 0xFF);
+                std::copy(cw.data.begin(), cw.data.end(), bytes.begin() + 3);
+                const std::uint32_t crc = crc32(&bytes[0], bytes.size() - 4);
+                for (int k = 0; k < 4; ++k) bytes[bytes.size() - 4 + static_cast<std::size_t>(k)] = static_cast<std::uint8_t>(crc >> (24 - 8 * k));
+                std::vector<std::uint8_t> info(static_cast<std::size_t>(K));
+                for (int b = 0; b < K; ++b) info[static_cast<std::size_t>(b)] = static_cast<std::uint8_t>((bytes[static_cast<std::size_t>(b / 8)] >> (7 - b % 8)) & 1);
+                code.encode(&info[0], tx[static_cast<std::size_t>(w)]);
+            }
+            std::vector<std::uint8_t> kb(L, 0), isK(L, 0);
+            for (std::size_t i = 0; i < L; ++i) {
+                const std::size_t pos = (i * step) % L;
+                if (i < coded) {
+                    const std::size_t w = i / static_cast<std::size_t>(n);
+                    if (!out.codewords[w].ok) continue;
+                    kb[pos] = tx[w][i % static_cast<std::size_t>(n)];
+                } else {
+                    kb[pos] = filler[i];
+                }
+                isK[pos] = 1;
+            }
+            for (std::size_t i = 0; i < L; ++i) kb[i] = static_cast<std::uint8_t>(kb[i] ^ scramble[i]);
+            // per carrier: the channel at the pilots (and P2) and at the known data cells, smoothed [1 2 1] over its
+            // neighbours in time, interpolated between them
+            std::vector<std::vector<Cx> > H2(static_cast<std::size_t>(S), std::vector<Cx>(static_cast<std::size_t>(C), Cx(0, 0)));
+            std::vector<std::vector<int> > ats(static_cast<std::size_t>(C));
+            std::vector<std::vector<Cx> > vals(static_cast<std::size_t>(C));
+            for (int c = 0; c < C; ++c) ats[static_cast<std::size_t>(c)].push_back(-1), vals[static_cast<std::size_t>(c)].push_back(h2[static_cast<std::size_t>(c)]);
+            std::size_t cell = 0;
+            for (int s2 = 0; s2 < S; ++s2)
+                for (int c = 0; c < C; ++c) {
+                    const Cx y = Y[static_cast<std::size_t>(s2)][static_cast<std::size_t>(c)];
+                    if (isPilot(s2, c, p.carriers)) {
+                        ats[static_cast<std::size_t>(c)].push_back(s2);
+                        vals[static_cast<std::size_t>(c)].push_back(y * static_cast<double>(pilotValue(s2, c)));
+                        continue;
+                    }
+                    if (s2 < p.headerSymbols) continue;
+                    const std::size_t b0 = cell * static_cast<std::size_t>(lv.bps);
+                    ++cell;
+                    bool all = b0 + static_cast<std::size_t>(lv.bps) <= L;
+                    for (int b = 0; all && b < lv.bps; ++b) all = isK[b0 + static_cast<std::size_t>(b)] != 0;
+                    if (!all) continue;
+                    const Cx x = mapCell(&kb[b0], lv.bps);
+                    if (std::norm(x) < 1e-6) continue;
+                    ats[static_cast<std::size_t>(c)].push_back(s2);
+                    vals[static_cast<std::size_t>(c)].push_back(y / x);
+                }
+            for (int c = 0; c < C; ++c) {
+                std::vector<int>& at2 = ats[static_cast<std::size_t>(c)];
+                std::vector<Cx>& val = vals[static_cast<std::size_t>(c)];
+                if (val.size() >= 3) {
+                    std::vector<Cx> sm(val);
+                    for (std::size_t i = 1; i + 1 < val.size(); ++i) sm[i] = (val[i - 1] + 2.0 * val[i] + val[i + 1]) * 0.25;
+                    val.swap(sm);
+                }
+                std::size_t k = 0;
+                for (int s2 = 0; s2 < S; ++s2) {
+                    while (k + 1 < at2.size() && at2[k + 1] <= s2) ++k;
+                    Cx v;
+                    if (k + 1 < at2.size() && at2[k + 1] != at2[k]) {
+                        const double f = static_cast<double>(s2 - at2[k]) / (at2[k + 1] - at2[k]);
+                        v = val[k] * (1 - f) + val[k + 1] * f;
+                    } else {
+                        v = val[k];
+                    }
+                    H2[static_cast<std::size_t>(s2)][static_cast<std::size_t>(c)] = v;
+                }
+            }
+            denoise(H2, noise * 0.375);
+            // the failed codewords again, from LLRs on the new channel
+            std::vector<double> l2(L, 0.0);
+            std::size_t a2 = 0;
+            for (int s2 = p.headerSymbols; s2 < S; ++s2)
+                for (int c = 0; c < C; ++c) {
+                    if (isPilot(s2, c, p.carriers)) continue;
+                    const Cx hc = H2[static_cast<std::size_t>(s2)][static_cast<std::size_t>(c)];
+                    const double g = std::norm(hc) + 1e-30;
+                    const Cx eq = Y[static_cast<std::size_t>(s2)][static_cast<std::size_t>(c)] * std::conj(hc) / g;
+                    demapCell(eq, lv.bps, noise / g, llrCell);
+                    for (int b = 0; b < lv.bps && a2 < L; ++b) l2[a2++] = llrCell[b];
+                }
+            for (std::size_t i = 0; i < L; ++i)
+                if (scramble[i]) l2[i] = -l2[i];
+            int gained = 0;
+            for (int w = 0; w < h.codewords; ++w) {
+                Codeword& cw = out.codewords[static_cast<std::size_t>(w)];
+                if (cw.ok) continue;
+                for (int i = 0; i < n; ++i) {
+                    const std::size_t idx = static_cast<std::size_t>(w) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i);
+                    cwLlr[static_cast<std::size_t>(i)] = static_cast<float>(l2[(idx * step) % L]);
+                }
+                std::vector<std::uint8_t> info;
+                Codeword again;
+                code.decode(&cwLlr[0], static_cast<std::size_t>(n), info, 100, &again.iterations);
+                std::vector<std::uint8_t> bytes(static_cast<std::size_t>(K / 8), 0);
+                for (int b = 0; b < K; ++b) bytes[static_cast<std::size_t>(b / 8)] = static_cast<std::uint8_t>(bytes[static_cast<std::size_t>(b / 8)] | (info[static_cast<std::size_t>(b)] << (7 - b % 8)));
+                std::uint32_t crc = 0;
+                for (int k = 0; k < 4; ++k) crc = (crc << 8) | bytes[bytes.size() - 4 + static_cast<std::size_t>(k)];
+                const std::size_t len = (static_cast<std::size_t>(bytes[1]) << 8) | bytes[2];
+                if (crc == crc32(&bytes[0], bytes.size() - 4) && len <= static_cast<std::size_t>(codewordCapacity(lv))) {
+                    again.ok = true;
+                    again.sequence = bytes[0];
+                    again.data.assign(bytes.begin() + 3, bytes.begin() + 3 + static_cast<long>(len));
+                    cw = again;
+                    ++gained;
+                } else {
+                    cw.soft = cwLlr;  // (the better soft values, for IR-HARQ)
+                }
+            }
+            if (!gained) break;
+        }
+    }
     out.snrDb = 0;
     {
         double pw = 0;

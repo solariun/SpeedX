@@ -116,6 +116,23 @@ SNR. VARA: the baseline above (our implementation).
 | 25 dB | 4823 (2300:14) | 6111 (level 12) | 1.27x |
 | 30 dB | 4823 (2300:14) | 7257 (level 13) | 1.50x |
 
+**Re-measured with 32 bursts a point (2026-12-02), 5-15 dB, the rate counting lost
+codewords as resent (what selective repeat delivers):**
+
+| SNR | before | with decision-directed estimation | VARA HF | SpeedX / VARA |
+|---|---|---|---|---|
+| 5 dB | 770 (level 3, 73 %) | 770 (level 3, 73 %) | 673 | 1.14x |
+| 10 dB | 1,543 (level 5, 72 %) | 1,705 (level 5, 80 %) | 1,963 | 0.87x |
+| 15 dB | 2,551 (level 7, 78 %) | 2,551 (level 7, 78 %) | 3,213 | 0.79x |
+
+The 8-burst figures above were lucky at 10 and 15 dB (0.93x, 0.95x): with 32 bursts
+SpeedX is 0.79-0.87x VARA there. Decision-directed estimation (the OFDM receiver: when
+codewords fail and others decode, the decoded ones re-encoded and the filler become
+known cells, the channel is estimated again from them and the failed ones decoded
+again) gains 10 % at 10 dB and never loses; under this fading a burst's few codewords
+mostly fail together, leaving little to learn from. Open: shorter bursts or more,
+smaller codewords under fading, and a closer look at where the codewords are lost.
+
 **Where SpeedX stands:** ahead on a clean channel from 5 dB up (1.2-2.1x) and under
 fading from 20 dB up (1.3-1.6x); level with VARA at 0 dB under fading; behind at 5-15
 dB under fading (0.85-0.95x, within the spread of 8 bursts a point) and at 0 dB and
