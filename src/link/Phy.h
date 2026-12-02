@@ -31,7 +31,8 @@ public:
     const speedx::Profile& profile() const { return *p_; }
     bool render(const Tx& tx, speedx::Audio& out, std::string& error, float amplitude = 0.5f) const;
     // Every burst in x, which began at `start` seconds; floor bursts are looked for too unless floor is false.
-    std::vector<Rx> hear(const speedx::Audio& x, double start, bool floor = true) const;
+    // floorStart > 0: only floor bursts whose preamble starts in x's first floorStart seconds (faster).
+    std::vector<Rx> hear(const speedx::Audio& x, double start, bool floor = true, double floorStart = 0) const;
     // How long a heard burst lasted (from its header).
     static double lengthOf(const speedx::Burst& b, bool floor, const speedx::Profile& p = speedx::hf2750());
 

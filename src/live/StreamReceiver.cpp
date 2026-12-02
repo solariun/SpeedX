@@ -155,7 +155,8 @@ std::vector<sxlink::Rx> StreamReceiver::poll() {
         Pending p = pending_[i];  // (a copy: other entries may be erased below)
         const speedx::Audio x = slice(p.start - kMargin, p.end + kMargin);
         const double base = std::max(0.0, p.start - kMargin);
-        std::vector<sxlink::Rx> rx = phy_.hear(x, base, p.floor);
+        // (a floor burst's preamble starts kMargin into the slice: the search needs to cover only that)
+        std::vector<sxlink::Rx> rx = phy_.hear(x, base, p.floor, p.floor ? p.start - base + 0.25 : 0);
         bool used = false, extended = false;
         for (std::size_t k = 0; k < rx.size() && !used; ++k) {
             if (rx[k].floor != p.floor) continue;

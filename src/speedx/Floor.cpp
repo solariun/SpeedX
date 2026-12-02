@@ -761,7 +761,9 @@ struct FloorDemodulator::Impl {
 FloorDemodulator::FloorDemodulator() : impl_(new Impl()) {}
 FloorDemodulator::~FloorDemodulator() {}
 
-std::vector<Burst> FloorDemodulator::receive(const Audio& x) const { return run(x, 0, 0); }
+std::vector<Burst> FloorDemodulator::receive(const Audio& x, double startSeconds) const {
+    return run(x, 0, 0, static_cast<long>(startSeconds * hf2750().rate));
+}
 
 std::vector<FloorDetection> FloorDemodulator::detect(const Audio& x, double newSeconds) const {
     std::vector<FloorDetection> d;
@@ -769,7 +771,7 @@ std::vector<FloorDetection> FloorDemodulator::detect(const Audio& x, double newS
     return d;
 }
 
-std::vector<Burst> FloorDemodulator::run(const Audio& x, std::vector<FloorDetection>* only, long newSamples) const {
+std::vector<Burst> FloorDemodulator::run(const Audio& x, std::vector<FloorDetection>* only, long newSamples, long startSamples) const {
     const Profile& p = hf2750();
     const int N = p.fftSize, T = symbolLength();
     std::vector<Burst> found;
@@ -778,12 +780,13 @@ std::vector<Burst> FloorDemodulator::run(const Audio& x, std::vector<FloorDetect
     for (std::size_t i = 0; i < levels.size(); ++i) maxNp = std::max(maxNp, levels[i].preamble);
     if (x.size() < static_cast<std::size_t>(4 * T)) return found;
     const std::vector<Cx> z = analyticOf(x);
-    const long len = static_cast<long>(z.size());
+    // the preamble search covers the whole stretch, or (startSamples) only preambles starting that early
+    const long len = startSamples > 0 ? std::min(static_cast<long>(z.size()), startSamples + static_cast<long>(maxNp) * T + N) : static_cast<long>(z.size());
     std::size_t Lb = 1;
-    while (Lb < z.size() + static_cast<std::size_t>(N)) Lb <<= 1;
+    while (Lb < static_cast<std::size_t>(len) + static_cast<std::size_t>(N)) Lb <<= 1;
     Fft big(Lb);
     std::vector<Cx> Z(Lb, Cx(0, 0)), B(Lb, Cx(0, 0));
-    std::copy(z.begin(), z.end(), Z.begin());
+    std::copy(z.begin(), z.begin() + len, Z.begin());
     std::copy(impl_->body.begin(), impl_->body.end(), B.begin());
     big.transform(Z, false);
     big.transform(B, false);
@@ -841,7 +844,8 @@ std::vector<Burst> FloorDemodulator::run(const Audio& x, std::vector<FloorDetect
             // only preambles that end in the newest part (newSamples; 0: anywhere)
             long t0 = 0;
             if (newSamples > 0) t0 = std::max(0L, len - static_cast<long>(Np) * T - newSamples);
-            for (long t = t0; t + static_cast<long>(Np - 1) * T < len; t += 2) {
+            const long tEnd = startSamples > 0 ? std::min(len, startSamples) : len;
+            for (long t = t0; t < tEnd && t + static_cast<long>(Np - 1) * T < len; t += 2) {
                 const double E = comb_[static_cast<std::size_t>(t)];
                 if (E < 1.5 * Np * sigma2) continue;
                 double best = 0, bestF = 0;

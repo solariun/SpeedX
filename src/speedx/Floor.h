@@ -94,14 +94,16 @@ class FloorDemodulator {
 public:
     FloorDemodulator();
     ~FloorDemodulator();
-    // Every floor burst in x (48 kHz audio), in order.
-    std::vector<Burst> receive(const Audio& x) const;
+    // Every floor burst in x (48 kHz audio), in order.  With startSeconds > 0, only bursts whose
+    // preamble starts in x's first startSeconds (a receiver that knows where a burst begins: the
+    // preamble search then covers only that much, not the whole burst - many times faster).
+    std::vector<Burst> receive(const Audio& x, double startSeconds = 0) const;
     // Only the preambles in x (no decoding: for a receiver that waits for each burst's end); with
     // newSeconds > 0, only those ending in x's last newSeconds (what earlier looks could not see).
     std::vector<FloorDetection> detect(const Audio& x, double newSeconds = 0) const;
 
 private:
-    std::vector<Burst> run(const Audio& x, std::vector<FloorDetection>* only, long newSamples) const;
+    std::vector<Burst> run(const Audio& x, std::vector<FloorDetection>* only, long newSamples, long startSamples = 0) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

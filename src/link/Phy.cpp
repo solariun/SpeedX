@@ -38,7 +38,7 @@ double Phy::lengthOf(const speedx::Burst& b, bool floor, const speedx::Profile& 
     return l ? speedx::Modulator::duration(*l, b.header.codewords, p) : 0;
 }
 
-std::vector<Rx> Phy::hear(const speedx::Audio& x, double start, bool floor) const {
+std::vector<Rx> Phy::hear(const speedx::Audio& x, double start, bool floor, double floorStart) const {
     std::vector<Rx> out;
     const std::vector<speedx::Burst> a = demod_.receive(x);
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -50,7 +50,7 @@ std::vector<Rx> Phy::hear(const speedx::Audio& x, double start, bool floor) cons
         out.push_back(r);
     }
     if (floor && p_ == &speedx::hf2750()) {  // (the floor levels are HF-2750's)
-        const std::vector<speedx::Burst> b = fdemod_.receive(x);
+        const std::vector<speedx::Burst> b = fdemod_.receive(x, floorStart);
         for (std::size_t i = 0; i < b.size(); ++i) {
             if (!b[i].headerOk) continue;
             Rx r;
