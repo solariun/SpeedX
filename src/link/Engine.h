@@ -49,8 +49,20 @@
 //    moves to a level of another LDPC size, the slots go again as new
 //    codewords.
 //
+//    Sessions: data to a station goes only in a session.  send() opens it:
+//    a CALL (short burst, the floor level the rate would choose: each
+//    unanswered CALL steps down) with a session id and the caller's
+//    callsign; the ACCEPT gives the callee's callsign and the SNR the CALL
+//    was heard at (the first data burst's rate).  A CALL with a new session
+//    id starts both directions afresh (datagrams not known delivered are
+//    queued again whole: one may arrive twice).  A station that gets data
+//    without a session answers RESET, and the sender calls again (so a
+//    restarted station recovers).  Two stations calling each other: the
+//    one with the lower hash keeps its CALL.  BYE closes a session.
+//
 //  Header flags (speedx::Header::flags, 4 bits): bits 0-1 the kind (0
-//  data, 1 ACK, 2 broadcast); bit 2 speedx::kIncrement; bit 3 reserved (0).
+//  data, 1 ACK, 2 broadcast, 3 control); bit 2 speedx::kIncrement; bit 3
+//  reserved (0).
 // ============================================================================
 #ifndef SPEEDX_LINK_ENGINE_H
 #define SPEEDX_LINK_ENGINE_H
@@ -69,7 +81,18 @@
 
 namespace sxlink {
 
-enum Kind { kData = 0, kAck = 1, kBroadcast = 2 };
+enum Kind { kData = 0, kAck = 1, kBroadcast = 2, kControl = 3 };
+// Control messages (short bursts of kind kControl).
+enum ControlType { kCall = 1, kAccept = 2, kReset = 3, kBye = 4 };
+struct Control {
+    Control() : type(0), session(0), snrDb(0) {}
+    int type;
+    unsigned session;      // 1..255
+    std::string callsign;  // the sender's, up to 7 characters (A-Z 0-9 / -)
+    double snrDb;          // ACCEPT: the SNR the CALL was heard at
+};
+std::vector<std::uint8_t> encodeControl(const Control& c);
+bool decodeControl(const std::vector<std::uint8_t>& d, Control& c);
 
 // A burst the engine wants sent (from now, for `duration` seconds).
 struct Tx {
@@ -96,9 +119,10 @@ struct Rx {
 struct Stats {
     Stats()
         : bursts(0), acksSent(0), acksHeard(0), timeouts(0), slotsSent(0), slotsResent(0), datagramsSent(0), datagramsIn(0), broadcastsIn(0),
-          linkFailures(0), increments(0), incrementsDecoded(0), airSeconds(0) {}
+          linkFailures(0), increments(0), incrementsDecoded(0), calls(0), accepts(0), resets(0), airSeconds(0) {}
     unsigned bursts, acksSent, acksHeard, timeouts, slotsSent, slotsResent, datagramsSent, datagramsIn, broadcastsIn, linkFailures;
     unsigned increments, incrementsDecoded;  // codewords sent as increments; increments that completed a codeword here
+    unsigned calls, accepts, resets;         // CALLs sent, CALLs accepted here, sessions started afresh
     double airSeconds;
 };
 
@@ -115,7 +139,7 @@ public:
     struct Config {
         Config()
             : slotTime(0.1), persistence(128), ackGap(0.3), ackGrace(0.6), maxBurst(4.0), maxBurstAlone(8.0), window(64), maxRetries(20), broadcastRung(4),
-              startRung(4), harq(true), harqStep(2), seed(1) {}
+              startRung(4), harq(true), harqStep(2), maxCalls(8), seed(1) {}
         std::string callsign;   // required
         double slotTime;        // s (KISS SLOTTIME)
         int persistence;        // 0..255 (KISS P): p = (P + 1) / 256
@@ -129,6 +153,7 @@ public:
         int startRung;          // ladder() index before anything is known of a peer
         bool harq;              // incremental redundancy for the codewords an ACK reports missing
         int harqStep;           // increments go up to this many rungs faster (same LDPC size): shorter
+        int maxCalls;           // CALLs without an answer before the peer's queue is dropped
         unsigned seed;
     };
     typedef std::function<void(unsigned from, const std::vector<std::uint8_t>& datagram, bool broadcast)> Deliver;
@@ -154,6 +179,12 @@ public:
     void carrier(bool busy, double now);
     bool poll(double now, Tx& out);
 
+    // Sessions: send() opens one (CALL / ACCEPT) by itself; the callsign a station gave in its CALL or
+    // ACCEPT ("" if none yet); whether a session is up; close one (BYE; what is queued for it is dropped).
+    std::string callsignOf(unsigned hash) const;
+    bool connected(const std::string& callsign) const;
+    void disconnect(const std::string& callsign);
+
     // Nothing queued, in flight or owed.
     bool idle() const;
     Stats stats() const { return stats_; }
@@ -172,7 +203,8 @@ private:
     };
     struct Peer {
         Peer()
-            : hash(0), headOffset(0), nextSlot(0), reported(0), heardSnr(0), haveReported(false), haveHeard(false), margin(3), retries(0),
+            : hash(0), headOffset(0), nextSlot(0), reported(0), heardSnr(0), haveReported(false), haveHeard(false), state(0), session(0), bye(false),
+              margin(3), retries(0),
               expect(0), inDatagram(false), want(0) {}
         unsigned hash;
         // sending
@@ -182,6 +214,11 @@ private:
         std::uint32_t nextSlot;
         double reported, heardSnr;                      // SNR it reported of us / we heard it at
         bool haveReported, haveHeard;
+        int state;          // 0 no session, 1 calling, 2 connected
+        unsigned session;   // 1..255 (0: none)
+        bool bye;           // a BYE to send
+        std::string callsign;
+        std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t> > > sent;  // datagrams in slots (last slot), not yet known delivered
         double margin;
         int retries;
         std::vector<Group> lastGroups;  // the last data burst's codewords
@@ -194,23 +231,29 @@ private:
         std::size_t want;
         std::vector<std::uint8_t> partial;
     };
-    struct Pending {  // an ACK owed
-        Pending() : at(0), peer(0), floor(false), level(0) {}
+    struct Pending {  // an answer owed: an ACK or a control message
+        Pending() : at(0), peer(0), floor(false), level(0), kind(kAck) {}
         double at;
         unsigned peer;
         bool floor;
         int level;
+        int kind;
         std::vector<std::uint8_t> data;
     };
 
     Peer& peer(unsigned hash);
     int rungOf(const Peer& p) const;
     bool hasWork() const;
+    static bool peerWork(const Peer& p);
     bool buildData(Peer& p, double now, Tx& out);
     bool buildBroadcast(double now, Tx& out);
     void onData(const Rx& rx, double now);
     void onAck(const Rx& rx, double now);
     void onBroadcast(const Rx& rx);
+    void onControl(const Rx& rx, double now);
+    void answer(const Rx& rx, int kind, const std::vector<std::uint8_t>& data);
+    void resetSession(Peer& p);
+    bool buildControl(Peer& p, int type, double now, Tx& out);
     void deliverSlots(Peer& p);
     std::vector<std::uint8_t> nextSlotBytes(Peer& p);
     void timeout(double now);
@@ -232,7 +275,7 @@ private:
     double chainFrom_, chainUntil_;  // just after an ACK of ours: our data may follow without contending
     bool contending_;
     // a data burst waiting for its ACK
-    bool awaiting_;
+    bool awaiting_, awaitCall_;
     unsigned awaitPeer_;
     double ackDeadline_;
     std::vector<std::uint32_t> inFlight_;

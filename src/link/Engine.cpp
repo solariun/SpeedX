@@ -24,6 +24,11 @@ namespace {
 const unsigned kEveryone = 0xFFF;
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
 
+double shortSeconds(bool floor, int level) {
+    const speedx::FloorLevel* l = floor ? speedx::floorLevelByNumber(level) : 0;
+    return l ? speedx::FloorModulator::shortDuration(*l) : speedx::Modulator::shortDuration();
+}
+
 int rungIndex(bool floor, int level) {
     const std::vector<Rung>& l = ladder();
     for (std::size_t i = 0; i < l.size(); ++i)
@@ -51,9 +56,61 @@ bool decodeAck(const std::vector<std::uint8_t>& d, std::uint8_t& expectLow, std:
     return true;
 }
 
+namespace {
+
+// 6-bit callsign characters: 0 none, 1-26 A-Z, 27-36 0-9, 37 '/', 38 '-'.
+unsigned charCode(char ch) {
+    if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - 'a' + 'A');
+    if (ch >= 'A' && ch <= 'Z') return static_cast<unsigned>(ch - 'A' + 1);
+    if (ch >= '0' && ch <= '9') return static_cast<unsigned>(ch - '0' + 27);
+    if (ch == '/') return 37;
+    if (ch == '-') return 38;
+    return 0;
+}
+
+char codeChar(unsigned v) {
+    if (v >= 1 && v <= 26) return static_cast<char>('A' + v - 1);
+    if (v >= 27 && v <= 36) return static_cast<char>('0' + v - 27);
+    if (v == 37) return '/';
+    if (v == 38) return '-';
+    return 0;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> encodeControl(const Control& c) {
+    std::vector<std::uint8_t> d(static_cast<std::size_t>(speedx::kShortBytes), 0);
+    d[0] = static_cast<std::uint8_t>(c.type);
+    d[1] = static_cast<std::uint8_t>(c.session & 0xFF);
+    // [2..7]: 7 characters x 6 bits, the first character in the top bits of byte 2
+    std::uint64_t v = 0;
+    for (int i = 0; i < 7; ++i) v = (v << 6) | (i < static_cast<int>(c.callsign.size()) ? charCode(c.callsign[static_cast<std::size_t>(i)]) : 0);
+    v <<= 6;  // (48 bits, the last 6 zero)
+    for (int i = 0; i < 6; ++i) d[static_cast<std::size_t>(2 + i)] = static_cast<std::uint8_t>(v >> (40 - 8 * i));
+    d[8] = static_cast<std::uint8_t>(std::max(0.0, std::min(255.0, std::floor((c.snrDb + 20) * 4 + 0.5))));
+    return d;
+}
+
+bool decodeControl(const std::vector<std::uint8_t>& d, Control& c) {
+    if (d.size() != static_cast<std::size_t>(speedx::kShortBytes) || d[0] < kCall || d[0] > kBye) return false;
+    c = Control();
+    c.type = d[0];
+    c.session = d[1];
+    std::uint64_t v = 0;
+    for (int i = 0; i < 6; ++i) v = (v << 8) | d[static_cast<std::size_t>(2 + i)];
+    v >>= 6;
+    for (int i = 6; i >= 0; --i) {
+        const char ch = codeChar(static_cast<unsigned>((v >> (6 * i)) & 63));
+        if (!ch) break;
+        c.callsign += ch;
+    }
+    c.snrDb = d[8] / 4.0 - 20;
+    return true;
+}
+
 Engine::Engine(const Config& c)
     : cfg_(c), self_(speedx::stationHash(c.callsign)), rng_(c.seed), carrier_(false), nav_(-1e9), txEnd_(-1e9), contendFrom_(0), nextDraw_(0),
-      backoffUntil_(-1e9), chainFrom_(-1), chainUntil_(-1), contending_(false), awaiting_(false), awaitPeer_(0), ackDeadline_(0), turn_(0) {
+      backoffUntil_(-1e9), chainFrom_(-1), chainUntil_(-1), contending_(false), awaiting_(false), awaitCall_(false), awaitPeer_(0), ackDeadline_(0), turn_(0) {
     cfg_.window = std::max(1, std::min(64, cfg_.window));
 }
 
@@ -76,8 +133,40 @@ bool Engine::sendTo(unsigned hash, const std::vector<std::uint8_t>& d, std::stri
         error = "not a station to send to";
         return false;
     }
-    peer(hash).queue.push_back(d);
+    Peer& p = peer(hash);
+    p.queue.push_back(d);
+    if (p.state == 0) {  // no session yet: CALL first
+        p.state = 1;
+        p.retries = 0;
+        p.session = 1 + static_cast<unsigned>(std::uniform_int_distribution<int>(0, 254)(rng_));
+    }
     return true;
+}
+
+std::string Engine::callsignOf(unsigned hash) const {
+    std::map<unsigned, Peer>::const_iterator i = peers_.find(hash);
+    return i == peers_.end() ? std::string() : i->second.callsign;
+}
+
+bool Engine::connected(const std::string& callsign) const {
+    std::map<unsigned, Peer>::const_iterator i = peers_.find(speedx::stationHash(callsign));
+    return i != peers_.end() && i->second.state == 2;
+}
+
+void Engine::disconnect(const std::string& callsign) {
+    std::map<unsigned, Peer>::iterator i = peers_.find(speedx::stationHash(callsign));
+    if (i == peers_.end()) return;
+    Peer& p = i->second;
+    if (p.state == 2) {
+        p.bye = true;
+    } else {  // (calling, or nothing: just stop)
+        p.queue.clear();
+        p.sent.clear();
+        resetSession(p);
+        p.queue.clear();
+        p.state = 0;
+        p.session = 0;
+    }
 }
 
 bool Engine::broadcast(const std::vector<std::uint8_t>& d, std::string& error) {
@@ -97,14 +186,20 @@ int Engine::rungOf(const Peer& p) const {
     return rungFor(ladder()[static_cast<std::size_t>(start)].thresholdDb + 3.0, p.margin);
 }
 
+// Something to send to this peer: a BYE, a CALL, or (in a session) data.
+bool Engine::peerWork(const Peer& p) {
+    if (p.bye || p.state == 1) return true;
+    if (p.state != 2) return false;
+    if (!p.queue.empty()) return true;
+    for (std::map<std::uint32_t, Slot>::const_iterator s = p.out.begin(); s != p.out.end(); ++s)
+        if (s->second.need) return true;
+    return false;
+}
+
 bool Engine::hasWork() const {
     if (!bcast_.empty()) return true;
-    for (std::map<unsigned, Peer>::const_iterator i = peers_.begin(); i != peers_.end(); ++i) {
-        const Peer& p = i->second;
-        if (!p.queue.empty()) return true;
-        for (std::map<std::uint32_t, Slot>::const_iterator s = p.out.begin(); s != p.out.end(); ++s)
-            if (s->second.need) return true;
-    }
+    for (std::map<unsigned, Peer>::const_iterator i = peers_.begin(); i != peers_.end(); ++i)
+        if (peerWork(i->second)) return true;
     return false;
 }
 
@@ -149,6 +244,7 @@ std::vector<std::uint8_t> Engine::nextSlotBytes(Peer& p) {
         s.insert(s.end(), d.begin() + static_cast<long>(p.headOffset), d.begin() + static_cast<long>(p.headOffset + take));
         p.headOffset += take;
         if (p.headOffset == d.size()) {
+            p.sent.push_back(std::make_pair(p.nextSlot, d));  // (until its last slot is acknowledged)
             p.queue.pop_front();
             p.headOffset = 0;
             ++stats_.datagramsSent;
@@ -297,6 +393,87 @@ bool Engine::buildData(Peer& p, double now, Tx& out) {
     return true;
 }
 
+// A CALL or a BYE: a short burst at the floor level the rate would choose (else the OFDM one).
+bool Engine::buildControl(Peer& p, int type, double now, Tx& out) {
+    const Rung& r = ladder()[static_cast<std::size_t>(rungOf(p))];
+    Control c;
+    c.type = type;
+    c.session = p.session;
+    c.callsign = cfg_.callsign;
+    out = Tx();
+    out.kind = kControl;
+    out.isShort = true;
+    out.peer = p.hash;
+    out.floor = r.floor;
+    out.header.level = r.floor ? r.level : 2;
+    out.header.flags = kControl;
+    out.header.source = self_;
+    out.header.destination = p.hash;
+    out.shortData = encodeControl(c);
+    out.duration = r.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(r.level)) : speedx::Modulator::shortDuration();
+    if (type == kCall) {
+        awaiting_ = true;
+        awaitCall_ = true;
+        awaitPeer_ = p.hash;
+        inFlight_.clear();
+        ackDeadline_ = now + out.duration + cfg_.ackGap + out.duration + cfg_.ackGrace;  // (the ACCEPT is as long as the CALL)
+        ++stats_.calls;
+    } else {  // BYE: the session ends here, and what was for it with it
+        p.bye = false;
+        p.queue.clear();
+        p.sent.clear();
+        resetSession(p);
+        p.queue.clear();
+        p.state = 0;
+        p.session = 0;
+    }
+    return true;
+}
+
+// Both directions afresh: datagrams not known delivered queued again whole (ahead of the rest), the slots
+// and what was kept of the other side's codewords forgotten.
+void Engine::resetSession(Peer& p) {
+    std::deque<std::vector<std::uint8_t> > q;
+    for (std::size_t i = 0; i < p.sent.size(); ++i) q.push_back(p.sent[i].second);
+    q.insert(q.end(), p.queue.begin(), p.queue.end());
+    p.queue.swap(q);
+    p.headOffset = 0;
+    p.sent.clear();
+    p.out.clear();
+    p.nextSlot = 0;
+    p.irPending.clear();
+    p.lastGroups.clear();
+    if (awaiting_ && awaitPeer_ == p.hash) {
+        awaiting_ = false;
+        awaitCall_ = false;
+        inFlight_.clear();
+    }
+    p.expect = 0;
+    p.got.clear();
+    p.inDatagram = false;
+    p.want = 0;
+    p.partial.clear();
+    p.stored.clear();
+    for (std::size_t i = 0; i < acks_.size(); ++i)
+        if (acks_[i].peer == p.hash) acks_.erase(acks_.begin() + static_cast<long>(i)), --i;
+    ++stats_.resets;
+}
+
+// An answer (ACK or control message) one ACK gap after rx, as the burst answered was sent (floor or OFDM, its
+// level); it replaces an older answer owed to the same station.
+void Engine::answer(const Rx& rx, int kind, const std::vector<std::uint8_t>& data) {
+    Pending a;
+    a.at = rx.end + cfg_.ackGap;
+    a.peer = rx.burst.header.source;
+    a.floor = rx.floor;
+    a.level = rx.burst.header.level;
+    a.kind = kind;
+    a.data = data;
+    for (std::size_t i = 0; i < acks_.size(); ++i)
+        if (acks_[i].peer == a.peer) acks_.erase(acks_.begin() + static_cast<long>(i)), --i;
+    acks_.push_back(a);
+}
+
 bool Engine::buildBroadcast(double now, Tx& out) {
     (void)now;
     const int ri = std::max(0, std::min(cfg_.broadcastRung, static_cast<int>(ladder().size()) - 1));
@@ -383,6 +560,61 @@ void Engine::heard(const Rx& rx, double now) {
     } else if (kind == kBroadcast && b.header.codewords > 0) {
         reserve(rx.end + 0.2);
         onBroadcast(rx);
+    } else if (kind == kControl && b.shortOk) {
+        Control c;
+        // a CALL holds the channel until its ACCEPT (as long as the CALL) is over
+        if (decodeControl(b.shortData, c) && c.type == kCall) reserve(rx.end + cfg_.ackGap + shortSeconds(rx.floor, rx.burst.header.level) + 0.2);
+        else reserve(rx.end + 0.2);
+        if (dst == self_) onControl(rx, now);
+    }
+}
+
+void Engine::onControl(const Rx& rx, double now) {
+    (void)now;
+    Control c;
+    if (!decodeControl(rx.burst.shortData, c)) return;
+    const unsigned src = rx.burst.header.source;
+    Peer& p = peer(src);
+    if (!c.callsign.empty()) p.callsign = c.callsign;
+    p.haveHeard = true;
+    p.heardSnr = rx.burst.snrDb;
+    if (c.type == kCall) {
+        if (p.state == 1 && self_ < src) return;  // (both calling: the lower hash keeps its CALL; ours stands)
+        if (p.state != 2 || p.session != c.session) {
+            resetSession(p);
+            p.session = c.session;
+        }
+        p.state = 2;
+        p.retries = 0;
+        p.margin = 3;  // (our own CALLs' timeouts said nothing about the data's rate)
+        if (awaiting_ && awaitCall_ && awaitPeer_ == src) awaiting_ = awaitCall_ = false;
+        Control a;
+        a.type = kAccept;
+        a.session = c.session;
+        a.callsign = cfg_.callsign;
+        a.snrDb = rx.burst.snrDb;
+        answer(rx, kControl, encodeControl(a));
+        ++stats_.accepts;
+    } else if (c.type == kAccept) {
+        if (p.state != 1 || c.session != p.session || !awaiting_ || !awaitCall_ || awaitPeer_ != src) return;
+        p.state = 2;
+        p.haveReported = true;
+        p.reported = c.snrDb;
+        p.margin = 3;
+        p.retries = 0;
+        awaiting_ = awaitCall_ = false;
+        backoffUntil_ = -1e9;
+    } else if (c.type == kReset) {  // it has no session with us: start one again
+        if (p.state == 0) return;
+        resetSession(p);
+        p.state = p.queue.empty() ? 0 : 1;
+        p.session = p.state ? 1 + static_cast<unsigned>(std::uniform_int_distribution<int>(0, 254)(rng_)) : 0;
+        p.retries = 0;
+    } else if (c.type == kBye) {
+        if (p.state != 2 || c.session != p.session) return;
+        resetSession(p);
+        p.state = p.queue.empty() ? 0 : 1;
+        p.session = p.state ? 1 + static_cast<unsigned>(std::uniform_int_distribution<int>(0, 254)(rng_)) : 0;
     }
 }
 
@@ -392,6 +624,13 @@ void Engine::onData(const Rx& rx, double now) {
     Peer& p = peer(b.header.source);
     p.haveHeard = true;
     p.heardSnr = b.snrDb;
+    if (p.state != 2) {  // data without a session (we restarted, or never had one): ask for a new one
+        Control c;
+        c.type = kReset;
+        c.callsign = cfg_.callsign;
+        answer(rx, kControl, encodeControl(c));
+        return;
+    }
     auto take = [&p](const speedx::Codeword& cw) {
         for (std::size_t at = 0; at + 1 + static_cast<std::size_t>(kSlotBytes) <= cw.data.size(); at += 1 + static_cast<std::size_t>(kSlotBytes)) {
             const std::uint32_t d = (cw.data[at] - (p.expect & 0xFF)) & 0xFF;
@@ -440,16 +679,7 @@ void Engine::onData(const Rx& rx, double now) {
     std::uint64_t bitmap = 0;
     for (int i = 0; i < 64; ++i)
         if (p.got.count(p.expect + 1 + static_cast<std::uint32_t>(i))) bitmap |= 1ull << (63 - i);
-    // the ACK: this answer replaces an older one owed to the same station
-    Pending a;
-    a.at = rx.end + cfg_.ackGap;
-    a.peer = p.hash;
-    a.floor = rx.floor;
-    a.level = b.header.level;
-    a.data = encodeAck(p.expect, bitmap, b.snrDb);
-    for (std::size_t i = 0; i < acks_.size(); ++i)
-        if (acks_[i].peer == p.hash) acks_.erase(acks_.begin() + static_cast<long>(i)), --i;
-    acks_.push_back(a);
+    answer(rx, kAck, encodeAck(p.expect, bitmap, b.snrDb));
 }
 
 void Engine::onAck(const Rx& rx, double now) {
@@ -473,7 +703,11 @@ void Engine::onAck(const Rx& rx, double now) {
         if (ok) p.out.erase(s++);
         else ++s;
     }
-    if (awaiting_ && awaitPeer_ == p.hash) {
+    {  // datagrams whose last slot is below the lowest slot not acknowledged: delivered
+        const std::uint32_t low = p.out.empty() ? p.nextSlot : p.out.begin()->first;
+        while (!p.sent.empty() && p.sent.front().first < low) p.sent.pop_front();
+    }
+    if (awaiting_ && awaitPeer_ == p.hash && !awaitCall_) {
         int lost = 0;
         for (std::size_t i = 0; i < inFlight_.size(); ++i) {
             std::map<std::uint32_t, Slot>::iterator s = p.out.find(inFlight_[i]);
@@ -533,6 +767,23 @@ void Engine::carrier(bool busy, double now) {
 void Engine::timeout(double now) {
     ++stats_.timeouts;
     Peer& p = peer(awaitPeer_);
+    if (awaitCall_) {  // a CALL unanswered: the next one goes lower (the margin moves the floor level down)
+        awaiting_ = awaitCall_ = false;
+        p.margin = std::min(12.0, p.margin + 2);
+        if (++p.retries >= cfg_.maxCalls) {
+            ++stats_.linkFailures;
+            p.queue.clear();
+            p.sent.clear();
+            p.headOffset = 0;
+            p.out.clear();
+            p.state = 0;
+            p.session = 0;
+            p.retries = 0;
+        }
+        const int range = 4 << std::min(p.retries, 5);
+        backoffUntil_ = now + cfg_.slotTime * std::uniform_int_distribution<int>(0, range)(rng_);
+        return;
+    }
     for (std::size_t i = 0; i < inFlight_.size(); ++i) {
         std::map<std::uint32_t, Slot>::iterator s = p.out.find(inFlight_[i]);
         if (s != p.out.end()) s->second.need = true;
@@ -545,9 +796,12 @@ void Engine::timeout(double now) {
     if (++p.retries > cfg_.maxRetries) {  // the link is gone: drop what was for it
         ++stats_.linkFailures;
         p.queue.clear();
+        p.sent.clear();
         p.headOffset = 0;
         p.out.clear();
         p.retries = 0;
+        p.state = 0;
+        p.session = 0;
     }
     // back off a random number of slots, the range doubling with each retry in a row
     const int range = 4 << std::min(p.retries, 5);
@@ -568,12 +822,12 @@ bool Engine::poll(double now, Tx& out) {
             continue;
         }
         out = Tx();
-        out.kind = kAck;
+        out.kind = a.kind;
         out.isShort = true;
         out.peer = a.peer;
         out.floor = a.floor;
         out.header.level = a.floor ? a.level : 2;
-        out.header.flags = kAck;
+        out.header.flags = static_cast<unsigned>(a.kind);
         out.header.source = self_;
         out.header.destination = a.peer;
         out.shortData = a.data;
@@ -583,7 +837,7 @@ bool Engine::poll(double now, Tx& out) {
         // the turn passes to us: data of ours may follow the ACK without contending
         chainFrom_ = txEnd_ + cfg_.ackGap;
         chainUntil_ = chainFrom_ + cfg_.slotTime;
-        ++stats_.acksSent;
+        if (a.kind == kAck) ++stats_.acksSent;
         stats_.airSeconds += out.duration;
         return true;
     }
@@ -617,14 +871,15 @@ bool Engine::poll(double now, Tx& out) {
     // whose turn: round robin over the broadcast queue and the peers with something to send
     std::vector<unsigned> who;
     if (!bcast_.empty()) who.push_back(kEveryone);
-    for (std::map<unsigned, Peer>::iterator i = peers_.begin(); i != peers_.end(); ++i) {
-        bool work = !i->second.queue.empty();
-        for (std::map<std::uint32_t, Slot>::iterator s = i->second.out.begin(); !work && s != i->second.out.end(); ++s) work = s->second.need;
-        if (work) who.push_back(i->first);
-    }
+    for (std::map<unsigned, Peer>::iterator i = peers_.begin(); i != peers_.end(); ++i)
+        if (peerWork(i->second)) who.push_back(i->first);
     for (std::size_t k = 0; k < who.size(); ++k) {
         const unsigned w = who[(turn_ + k) % who.size()];
-        const bool built = w == kEveryone ? buildBroadcast(now, out) : buildData(peers_[w], now, out);
+        bool built;
+        if (w == kEveryone) built = buildBroadcast(now, out);
+        else if (peers_[w].bye) built = buildControl(peers_[w], kBye, now, out);
+        else if (peers_[w].state == 1) built = buildControl(peers_[w], kCall, now, out);
+        else built = buildData(peers_[w], now, out);
         if (!built) continue;
         turn_ = static_cast<unsigned>((turn_ + k + 1) % who.size());
         txEnd_ = now + out.duration;

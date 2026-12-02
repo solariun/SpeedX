@@ -42,8 +42,16 @@ for (;;) {                                   // the station's loop (radio side)
 Without KISS: `engine.send("N1CALL", bytes, error)`, `engine.broadcast(bytes, error)`,
 `engine.setDeliver(...)`.
 
+Sessions are automatic: the first `send()` to a station sends a CALL and waits for its
+ACCEPT before any data (a station that restarted is answered RESET and called again).
+`engine.connected("N1CALL")` tells whether a session is up, `engine.callsignOf(hash)`
+gives the callsign a station sent in its CALL or ACCEPT (the hash is what a burst's
+header carries), and `engine.disconnect("N1CALL")` closes the session with a BYE and
+drops what was queued for it. `Stats` counts `calls`, `accepts` and `resets`.
+
 Tests: `tests/test_link.cpp` (model of the air: two to four stations, losses, collisions,
-the floor, the rate, broadcasts, link failure), `tests/test_link_audio.cpp` (real SpeedX
+the floor, the rate, broadcasts, link failure, incremental redundancy, sessions: CALL /
+ACCEPT, restarts on either side, BYE), `tests/test_link_audio.cpp` (real SpeedX
 audio), `tests/test_kiss.cpp` (framing, AX.25 addresses, two TNCs over TCP and
 pseudo-terminals), `tests/test_ax25.cpp` (AX25Toolkit's AX.25, from the
 `external/AX25Toolkit` submodule, unchanged: two sessions at once over SpeedX).

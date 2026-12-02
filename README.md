@@ -15,6 +15,9 @@ licence; the protocol specification is CC BY 4.0, so anyone may implement it.
 * **A KISS TNC** — over TCP and a pseudo-terminal, so every AX.25 program works over
   SpeedX unchanged (shown with [AX25Toolkit](https://github.com/solariun/AX25Toolkit):
   several connected sessions at once).
+  A radio with a Bluetooth KISS TNC (BLE or Classic) becomes a serial or TCP KISS port
+  with [BTKissBridge](https://github.com/solariun/BTKissBridge), so the same AX.25
+  programs run over either.
 * **A channel simulator** — ITU-R F.1487 HF fading, noise, offset, clock error, SSB
   filter, clipping, FM — every figure is measured, not estimated.
 

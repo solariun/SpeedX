@@ -24,7 +24,12 @@
 //    - broadcasts reach everyone;
 //    - a station that has gone: the queue is dropped after the retries;
 //    - incremental redundancy: increments go for the codewords an ACK
-//      reports missing, and everything still arrives whole and in order.
+//      reports missing, and everything still arrives whole and in order;
+//    - sessions: the control messages' 12 bytes; CALL and ACCEPT (each side
+//      learns the other's callsign), also when both call at once; the
+//      receiving station restarting mid-transfer (RESET, a new session,
+//      nothing lost, the order kept: a datagram may come twice); the sending
+//      station restarting (no stall at old slot numbers); BYE.
 // ============================================================================
 #include <cmath>
 #include <cstdio>
@@ -83,6 +88,18 @@ struct Air {
         }
     }
     sxlink::Engine& e(int i) { return *st[static_cast<std::size_t>(i)].engine; }
+    // The station starts again: a new engine (everything it knew is gone; what it delivered stays counted).
+    void restart(int i, unsigned seed) {
+        sxlink::Engine::Config c;
+        c.callsign = "N" + std::to_string(i) + "CALL";
+        c.seed = seed;
+        Station* me = &st[static_cast<std::size_t>(i)];
+        me->engine.reset(new sxlink::Engine(c));
+        me->engine->setDeliver([me](unsigned from, const std::vector<std::uint8_t>& d, bool b) {
+            if (b) me->broadcasts.push_back(d);
+            else me->got.push_back(std::make_pair(from, d));
+        });
+    }
 
     void deliver(const OnAir& a) {
         std::normal_distribution<double> jitter(0, 1);
@@ -293,9 +310,10 @@ int main() {
         for (std::size_t i = 0; i < d.size(); ++i) a.e(0).send("N1CALL", d[i], err);
         a.run(7200);
         const std::vector<sxlink::PeerInfo> pi = a.e(0).peers();
-        check(sameInOrder(a.st[1].got, a.e(0).address(), d) && !pi.empty() && sxlink::ladder()[static_cast<std::size_t>(pi[0].rung)].floor,
-              "-9 dB: 600 bytes arrive over the floor levels",
-              std::to_string(static_cast<int>(a.now)) + " s, rung " + (pi.empty() ? "?" : sxlink::ladder()[static_cast<std::size_t>(pi[0].rung)].name));
+        check(sameInOrder(a.st[1].got, a.e(0).address(), d) && !pi.empty() && sxlink::ladder()[static_cast<std::size_t>(pi[0].rung)].floor && a.e(0).stats().calls >= 2,
+              "-9 dB: the CALL walks down to a floor level that holds; 600 bytes arrive over the floor levels",
+              std::to_string(static_cast<int>(a.now)) + " s, " + std::to_string(a.e(0).stats().calls) + " CALLs, rung " +
+                  (pi.empty() ? "?" : sxlink::ladder()[static_cast<std::size_t>(pi[0].rung)].name));
     }
     // ---- the rate climbs
     {
@@ -341,6 +359,82 @@ int main() {
         const sxlink::Stats st = a.e(0).stats();
         check(sameInOrder(a.st[1].got, a.e(0).address(), d) && st.increments > 0, "7 dB: increments for the codewords reported missing; 30 kB whole and in order",
               std::to_string(st.increments) + " increments, " + std::to_string(static_cast<int>(a.now)) + " s");
+    }
+    // ---- sessions
+    {
+        sxlink::Control c;
+        c.type = sxlink::kAccept;
+        c.session = 201;
+        c.callsign = "PY2/AB1-";
+        c.snrDb = -7.5;
+        sxlink::Control d;
+        const std::vector<std::uint8_t> b = sxlink::encodeControl(c);
+        check(b.size() == 12 && sxlink::decodeControl(b, d) && d.type == sxlink::kAccept && d.session == 201 && d.callsign == "PY2/AB1" && std::fabs(d.snrDb + 7.5) < 0.01,
+              "control message: 12 bytes, type, session, a 7-character callsign (A-Z 0-9 / -), SNR back", d.callsign);
+        std::vector<std::uint8_t> bad(b);
+        bad[0] = 9;
+        check(!sxlink::decodeControl(bad, d), "control message: an unknown type is refused");
+    }
+    {
+        Air a(2, 15, 12);
+        std::string err;
+        a.e(0).send("N1CALL", std::vector<std::uint8_t>(300, 1), err);
+        a.e(1).send("N0CALL", std::vector<std::uint8_t>(200, 2), err);  // (both call at once)
+        a.run(600);
+        const bool ok = a.st[1].got.size() == 1 && a.st[0].got.size() == 1 && a.e(0).connected("N1CALL") && a.e(1).connected("N0CALL") &&
+                        a.e(0).callsignOf(a.e(1).address()) == "N1CALL" && a.e(1).callsignOf(a.e(0).address()) == "N0CALL";
+        check(ok, "CALL / ACCEPT, both stations calling at once: one session, each learns the other's callsign, data both ways",
+              std::to_string(a.e(0).stats().calls + a.e(1).stats().calls) + " CALLs, " + std::to_string(a.e(0).stats().accepts + a.e(1).stats().accepts) +
+                  " accepted, " + std::to_string(static_cast<int>(a.now)) + " s");
+        a.e(0).disconnect("N1CALL");
+        a.run(600);
+        check(!a.e(0).connected("N1CALL") && !a.e(1).connected("N0CALL") && a.e(0).idle() && a.e(1).idle(), "BYE: the session is closed on both sides");
+    }
+    {  // the receiving station restarts in the middle of a transfer
+        Air a(2, 12, 13);
+        std::vector<std::vector<std::uint8_t> > d;
+        for (int i = 0; i < 120; ++i) {
+            std::vector<std::uint8_t> v(180, static_cast<std::uint8_t>(i * 7));
+            v[0] = static_cast<std::uint8_t>(i >> 8);
+            v[1] = static_cast<std::uint8_t>(i & 0xFF);
+            d.push_back(v);
+        }
+        std::string err;
+        for (std::size_t i = 0; i < d.size(); ++i) a.e(0).send("N1CALL", d[i], err);
+        while (a.st[1].got.size() < 40 && a.now < 600) a.run(1);
+        const std::size_t before = a.st[1].got.size();
+        a.restart(1, 99);
+        a.run(1800);
+        // nothing lost, and (first arrivals) in order; datagrams not yet acknowledged at the restart may come twice
+        std::vector<int> first;
+        std::vector<bool> seen(d.size(), false);
+        bool whole = true;
+        for (std::size_t i = 0; i < a.st[1].got.size(); ++i) {
+            const std::vector<std::uint8_t>& g = a.st[1].got[i].second;
+            const int k = (g.size() >= 2) ? (g[0] << 8) | g[1] : -1;
+            if (k < 0 || k >= static_cast<int>(d.size()) || g != d[static_cast<std::size_t>(k)]) whole = false;
+            else if (!seen[static_cast<std::size_t>(k)]) seen[static_cast<std::size_t>(k)] = true, first.push_back(k);
+        }
+        bool ordered = static_cast<int>(first.size()) == static_cast<int>(d.size());
+        for (std::size_t i = 0; ordered && i < first.size(); ++i) ordered = first[i] == static_cast<int>(i);
+        check(whole && ordered && a.e(0).stats().resets >= 1, "the receiving station restarts mid-transfer: RESET, a new session, nothing lost, the order kept",
+              std::to_string(before) + " before the restart, " + std::to_string(a.st[1].got.size() - d.size()) + " twice, " + std::to_string(static_cast<int>(a.now)) + " s");
+    }
+    {  // the sending station restarts after a transfer, and sends again
+        Air a(2, 12, 14);
+        std::mt19937 rng(14);
+        const std::vector<std::vector<std::uint8_t> > d1 = datagrams(5000, 200, rng, 1), d2 = datagrams(3000, 150, rng, 2);
+        std::string err;
+        for (std::size_t i = 0; i < d1.size(); ++i) a.e(0).send("N1CALL", d1[i], err);
+        a.run(1800);
+        a.restart(0, 98);
+        for (std::size_t i = 0; i < d2.size(); ++i) a.e(0).send("N1CALL", d2[i], err);
+        a.run(1800);
+        std::vector<std::vector<std::uint8_t> > all(d1);
+        all.insert(all.end(), d2.begin(), d2.end());
+        check(sameInOrder(a.st[1].got, a.e(0).address(), all) && a.e(0).idle(),
+              "the sending station restarts and sends again: a new session, no stall at old slot numbers, all in order",
+              std::to_string(static_cast<int>(a.now)) + " s");
     }
     // ---- bad input
     {

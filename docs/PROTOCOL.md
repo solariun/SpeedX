@@ -208,7 +208,8 @@ Code: `src/link` (libspeedx-link; README there). Everything below is what a seco
 implementation needs to talk to this one.
 
 **Burst kinds.** The PHY header's 4 flag bits: bits 0-1 the kind — 0 data (answered by
-an ACK), 1 ACK, 2 broadcast — bits 2-3 reserved, 0. Source and destination are the
+an ACK), 1 ACK, 2 broadcast, 3 control (a short burst: CALL, ACCEPT, RESET, BYE) —
+bit 2 `kIncrement` (below), bit 3 reserved, 0. Source and destination are the
 12-bit station hashes (`stationHash`, of the base callsign: every SSID of a station
 shares one modem); 0xFFF is everyone.
 
@@ -272,6 +273,32 @@ has just sent an ACK may start its own data `ackGap` after it without contending
 other station is still in its gap and hears it begin). Bursts are at most 4 s of data,
 8 s while no third station has been heard for a minute.
 
+**Sessions.** Data goes to a station only within a session; broadcasts need none.
+Sending to a station without one opens it: a **CALL** (control, short burst) carrying a
+session id (1-255, random) and the caller's callsign; the callee answers **ACCEPT**
+`ackGap` after it, as the CALL came (the same floor level, or OFDM), with the same
+session id, its own callsign and the SNR it heard the CALL at — the first data burst's
+rate comes from it. A CALL is sent at the floor level the rate would choose for that
+station (F4 when nothing is known; OFDM if the rung is OFDM); each unanswered CALL adds
+2 dB to the margin, so the next goes one floor level lower; after `maxCalls` (8) the
+queue for that station is dropped. A CALL heard reserves the channel until its ACCEPT
+is over. A CALL with a session id other than the current one starts both directions
+afresh: slots numbered from 0, what was kept of the other side's codewords forgotten,
+and every datagram not yet known delivered (its last slot not acknowledged) queued again
+whole, ahead of the rest — a datagram may therefore arrive twice across a restart, never
+be lost or reordered. A CALL with the current session id (its ACCEPT was lost) is just
+answered again. A station that receives data without a session answers **RESET**
+instead of an ACK; the sender then starts afresh with a new CALL — so a station that
+restarted recovers. Two stations calling each other at once: the one with the lower
+station hash ignores the other's CALL and keeps its own. **BYE** closes a session (what
+was queued for it is dropped); the other station forgets the session, and calls again
+if it still has data. Sessions have no timeout.
+
+**Control messages** (12 bytes): [0] type: 1 CALL, 2 ACCEPT, 3 RESET, 4 BYE;
+[1] session id (RESET: 0); [2-7] the sender's callsign, 7 characters of 6 bits from the
+top bit of byte 2 (0 none, 1-26 A-Z, 27-36 0-9, 37 '/', 38 '-'; the 48th bits 0);
+[8] ACCEPT: the SNR the CALL was heard at, (dB + 20) x 4; [9-11] 0.
+
 **KISS TNC**: KISS over TCP (any number of clients) and over a pseudo-terminal; data
 frames carry AX.25: UI frames go as broadcasts, others reliably to the station their
 AX.25 destination names (base callsign). P and SLOTTIME set the channel access.
@@ -296,7 +323,7 @@ AX.25 destination names (base callsign). P and SLOTTIME set the channel access.
 | X1 | Channel simulator (`libspeedx-sim`) | done: the F.1487 profiles reproduce their delay and Doppler |
 | X2 | LDPC family: design tools, encoder, decoder | done: within about 1 dB of the code's thresholds |
 | X3 | HF-2750 OFDM levels 2–14 and floor levels F0–F4 | done, measured (docs/RESULTS.md) |
-| X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ (§5.2) | done; the connect handshake next |
+| X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ, sessions (CALL / ACCEPT / RESET / BYE) (§5.2) | done |
 | X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | to do, each measured |
 | X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | to do; other programs use the libraries |
 | X7 | This document becomes the full bit-exact specification | to do |
