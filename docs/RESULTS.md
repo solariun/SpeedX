@@ -326,3 +326,55 @@ well the preamble fits: coherence, at least 0.35), and a look that saw only part
 long preamble could take it for a shorter one and hide the right one (pending bursts now
 told apart by level and kind); the floor preamble search summed every comb again (now
 running sums, and only preambles ending in the newest audio).
+
+## Profiles: FM and SDR (X5) — 2026-12-02
+
+`tools/speedx-curve` with the profile as its first argument; 8 bursts a point; the best
+level delivering 90 % or more at each SNR (net bits per second while sending). Every
+OFDM burst now goes through **clip-and-filter** (its real peak-to-average ratio held to
+8.5 dB for BPSK/QPSK, 10 for 16QAM, 11 for 64QAM, 12 for 256QAM; pilots restored; two
+passes): HF-2750's top levels are unchanged by it (level 14: 13,022 bps at 25 dB; level
+12: 9,249 at 20 dB).
+
+### FM radios (`fm-voice`, `fm-data`)
+
+The simulator's FM paths (src/sim `fmPath`): the microphone path pre-emphasises (750 µs),
+limits at the radio's headroom, filters to 3 kHz, adds FM's noise (rising with
+frequency), de-emphasises and keeps 300-3000 Hz; the data port is flat to 6 kHz with a
+9 dB limiter. The SNR is the SNR in the band at the receiver's output.
+
+| SNR | FM-Voice, 6 dB limiter | FM-Voice, 9 dB limiter | FM-Data |
+|---|---|---|---|
+| 0 dB | 409 (L2) | 409 (L2) | 2,538 (L3) |
+| 5 dB | 2,219 (L5) | 2,219 (L5) | 5,691 (L6) |
+| 10 dB | 4,404 (L8) | 4,596 (L8) | 10,931 (L9) |
+| 15 dB | 5,196 (L9) | 5,196 (L9) | 17,033 (L11) |
+| 20 dB | 7,793 (L11) | 8,628 (L12) | 20,263 (L12) |
+| 25 dB | 8,628 (L12) | 10,391 (L13) | 28,351 (L14) |
+| 30 dB and up | 8,628 (L12) | 12,138 (L14) | 28,351 (L14) |
+
+Against VARA FM's published top rates: FM-Data 28,351 against wide 25,210 (1.12×);
+FM-Voice 8,628 behind a 6 dB limiter (0.68× of narrow's 12,750), 12,138 behind a 9 dB
+one (0.95×). 256QAM does not survive a hard 6 dB limiter, so FM-Voice's ladder stops at
+level 12 (64QAM 5/6); a radio with more headroom would allow 13-14.
+
+### SDR, complex baseband (`sdr-25`, `sdr-50`, `sdr-100`)
+
+IQ through `sim::Channel::applyIQ` on noise only (no fading: line of sight on 2 m /
+70 cm), offset ±50 Hz, bursts of about 0.5 s, the SNR in the profile's band (24.8 / 50 /
+100 kHz).
+
+| SNR | SDR-25 | SDR-50 | SDR-100 |
+|---|---|---|---|
+| 0 dB | 3,911 (L2) | 19,566 (L3) | 34,363 (L3) |
+| 5 dB | 21,267 (L6) | 46,222 (L6) | 77,706 (L6) |
+| 10 dB | 43,441 (L8) | 85,957 (L8) | 145,448 (L8) |
+| 15 dB | 64,273 (L10) | 129,280 (L10) | 218,681 (L10) |
+| 20 dB | 81,616 (L12) | 161,600 (L12) | 274,995 (L12) |
+| 25 dB and up | 114,263 (L14) | 226,240 (L14) | 384,762 (L14) |
+
+The thresholds (lowest 5 dB step at 90 %) are the same for the three: L2 0, L3-L6 5,
+L7-L8 10, L9-L10 15, L11-L12 20, L13-L14 25 dB — the SDR ladder (src/link/Ladder.cpp).
+`tests/test_sdr.cpp`: every level of each profile at 35 dB, 120 Hz off; short bursts at
+0 dB; the IQ channel's SNR (10.00 dB asked 10). Not yet: a radio link for IQ (HackRF), so
+the live program refuses the SDR profiles.

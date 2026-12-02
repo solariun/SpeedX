@@ -27,6 +27,7 @@ namespace {
 
 const Key kKeys[] = {
     {"callsign", "", "your callsign (required to transmit)"},
+    {"profile", "hf2750", "the radio path: hf2750 (SSB, HF), fm-voice (an FM radio's microphone and speaker), fm-data (its 9600 data port)"},
     {"input", "", "sound input device (name, part of one, or id; empty: the system's default)"},
     {"output", "", "sound output device (as input)"},
     {"ptt", "vox", "vox | rts:PORT | dtr:PORT | rtsdtr:PORT (add :inv) | civ:PORT[:ADDR[:BAUD]] | yaesu:PORT[:BAUD] | kenwood:PORT[:BAUD]"},
@@ -143,13 +144,19 @@ std::unique_ptr<sxlive::Station> openStation(const Settings& s, std::string& err
     std::unique_ptr<radio::Link> link = radio::makeLink(ls, error);
     if (!link) return std::unique_ptr<sxlive::Station>();
     sxlive::Config c;
+    const speedx::Profile* prof = speedx::profileNamed(get(s, "profile"));
+    if (!prof || prof->iq) {  // (the SDR profiles need an IQ radio link: not yet)
+        error = "profile \"" + get(s, "profile") + "\": hf2750, fm-voice or fm-data";
+        return std::unique_ptr<sxlive::Station>();
+    }
+    c.setProfile(*prof);
     c.link.callsign = get(s, "callsign");
     c.link.persistence = static_cast<int>(num(s, "persistence"));
     c.link.slotTime = num(s, "slot_time");
     c.link.ackGap = num(s, "ack_gap");
     c.link.maxBurst = num(s, "max_burst");
     c.receiver.floor = yes(s, "floor");
-    if (!c.receiver.floor) c.link.startRung = 5;  // (without the floor levels: start at the first OFDM one)
+    if (!c.receiver.floor && prof == &speedx::hf2750()) c.link.startRung = 5;  // (without the floor levels: start at the first OFDM one)
     return std::unique_ptr<sxlive::Station>(new sxlive::Station(std::move(link), c));
 }
 

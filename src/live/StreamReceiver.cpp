@@ -38,11 +38,12 @@ void design(double f, bool high, double& b0, double& b1, double& b2, double& a1,
 
 }  // namespace
 
-StreamReceiver::StreamReceiver(const Config& c) : cfg_(c), total_(0), lastLook_(0), lastFloorLook_(0), shortPower_(0), noiseFloor_(-1), deafUntil_(-1) {
+StreamReceiver::StreamReceiver(const Config& c)
+    : cfg_(c), total_(0), lastLook_(0), lastFloorLook_(0), phy_(*c.profile), ofdm_(*c.profile), shortPower_(0), noiseFloor_(-1), deafUntil_(-1) {
     for (int i = 0; i < 2; ++i) {
         Biquad h = {0, 0, 0, 0, 0, 0, 0, 0, 0}, l = h;
-        design(250, true, h.b0, h.b1, h.b2, h.a1, h.a2);
-        design(2800, false, l.b0, l.b1, l.b2, l.a1, l.a2);
+        design(c.profile->lowHz() + 50, true, h.b0, h.b1, h.b2, h.a1, h.a2);
+        design(c.profile->highHz() - 50, false, l.b0, l.b1, l.b2, l.a1, l.a2);
         hp_[i] = h;
         lp_[i] = l;
     }
@@ -107,7 +108,7 @@ void StreamReceiver::lookOfdm() {
     const std::vector<speedx::Burst> got = ofdm_.receive(x);
     for (std::size_t i = 0; i < got.size(); ++i) {
         if (!got[i].headerOk) continue;
-        const double start = from + got[i].when, len = sxlink::Phy::lengthOf(got[i], false);
+        const double start = from + got[i].when, len = sxlink::Phy::lengthOf(got[i], false, prof());
         if (len <= 0) continue;
         Pending p = {start, start + len, false, got[i].header.codewords == 0, false, got[i].header.level};
         add(p);
@@ -141,7 +142,7 @@ std::vector<sxlink::Rx> StreamReceiver::poll() {
         lastLook_ = total_;
         lookOfdm();
     }
-    if (cfg_.floor && total_ - lastFloorLook_ >= static_cast<long long>(cfg_.floorHop * kRate)) {
+    if (cfg_.floor && cfg_.profile == &speedx::hf2750() && total_ - lastFloorLook_ >= static_cast<long long>(cfg_.floorHop * kRate)) {
         lastFloorLook_ = total_;
         lookFloor();
     }
@@ -162,7 +163,7 @@ std::vector<sxlink::Rx> StreamReceiver::poll() {
             if (std::fabs(start - p.start) > 0.04) continue;
             if (p.needHeader && rx[k].burst.header.codewords > 1 && rx[k].burst.codewords.empty()) {
                 // now the length is known: wait for the rest
-                pending_[i].end = start + sxlink::Phy::lengthOf(rx[k].burst, true);
+                pending_[i].end = start + sxlink::Phy::lengthOf(rx[k].burst, true, prof());
                 pending_[i].needHeader = false;
                 extended = true;
                 break;
@@ -170,7 +171,7 @@ std::vector<sxlink::Rx> StreamReceiver::poll() {
             out.push_back(rx[k]);
             used = true;
             // other looks' detections inside this burst were parts of it: drop them
-            const double bs = start, be = start + sxlink::Phy::lengthOf(rx[k].burst, rx[k].floor);
+            const double bs = start, be = start + sxlink::Phy::lengthOf(rx[k].burst, rx[k].floor, prof());
             for (std::size_t j = 0; j < pending_.size(); ++j)
                 if (j != i && pending_[j].start > bs - 0.05 && pending_[j].start < be) {
                     done_.push_back(pending_[j]);

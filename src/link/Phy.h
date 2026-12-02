@@ -27,13 +27,16 @@ namespace sxlink {
 
 class Phy {
 public:
+    explicit Phy(const speedx::Profile& p = speedx::hf2750());
+    const speedx::Profile& profile() const { return *p_; }
     bool render(const Tx& tx, speedx::Audio& out, std::string& error, float amplitude = 0.5f) const;
     // Every burst in x, which began at `start` seconds; floor bursts are looked for too unless floor is false.
     std::vector<Rx> hear(const speedx::Audio& x, double start, bool floor = true) const;
     // How long a heard burst lasted (from its header).
-    static double lengthOf(const speedx::Burst& b, bool floor);
+    static double lengthOf(const speedx::Burst& b, bool floor, const speedx::Profile& p = speedx::hf2750());
 
 private:
+    const speedx::Profile* p_;
     speedx::Modulator mod_;
     speedx::FloorModulator fmod_;
     speedx::Demodulator demod_;

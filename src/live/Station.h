@@ -47,6 +47,12 @@ struct Config {
         link.ackGap = 0.5;
         link.ackGrace = 1.0;
     }
+    // The radio path for both the link and the receiver: HF-2750, FM voice, FM data.
+    void setProfile(const speedx::Profile& p) {
+        link.profile = &p;
+        receiver.profile = &p;
+        if (&p != &speedx::hf2750()) link.startRung = 0, link.broadcastRung = 0;  // (no floor levels: the ladder starts at OFDM 2)
+    }
     sxlink::Engine::Config link;
     StreamReceiver::Config receiver;
     float amplitude;  // the bursts' peak, 0..1 (the sound card's drive scales it again)

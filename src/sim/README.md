@@ -10,6 +10,8 @@ can be measured before it goes on air. No dependence on the rest of the modem; p
 | The standard channels | `itu1487()`: mid-latitude quiet / moderate / disturbed / NVIS, low and high latitude (two equal paths, their delay and spread); `profileByName("mid-moderate")`, `"awgn"` |
 | Noise | white, at an SNR stated in a bandwidth (default 2.5 kHz), against the signal's power from its first to its last non-zero sample |
 | Radio effects | frequency offset, sample-clock error (ppm), SSB receive filter, transmitter clipping to a peak-to-average ratio, FM de-emphasis without pre-emphasis |
+| FM radios | `fmPath = 1`: the microphone and speaker (750 µs pre-emphasis, the radio's limiter at `clipPapr`, 3 kHz filter, FM's noise rising with frequency, de-emphasis, 300-3000 Hz); `fmPath = 2`: the 9600 data port (flat to 6 kHz, limiter). The SNR is the SNR in the band at the receiver's output |
+| Complex baseband | `applyIQ(iq)`: the same fading, offset and complex noise on IQ samples at `rate`, the SNR stated in `snrBandwidthHz` (for the SDR profiles) |
 
 ```cpp
 #include "sim/Channel.h"

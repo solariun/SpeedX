@@ -7,6 +7,7 @@ with every change.
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | **X5: FM and SDR profiles** (E12, E13; R6 updated): profiles `fm-voice` (75 Hz, 32 carriers, 450-2850 Hz), `fm-data` (100 Hz, 55 carriers, 300-5800 Hz), `sdr-25`, `sdr-50`, `sdr-100` (complex baseband at 96 / 144 / 252 kS/s: `burstIQ`, `receiveIQ`); clip-and-filter on every OFDM burst (real PAPR 8.5-12 dB by modulation); P1 on even absolute bins; ladders per profile (FM-Voice 2-12, FM-Data 2-14, SDR 2-14); the simulator's FM paths (`fmPath`) and `applyIQ`; `speedx-curve` takes fm-voice, fm-data, sdr-*; `profile` setting in `speedx` (hf2750, fm-voice, fm-data; SDR refused until an IQ link); `test_fm` 7, `test_sdr` 10. Measured: FM-Data 28,351 bps, FM-Voice 8,628 (6 dB limiter) / 12,138 (9 dB), SDR-25/50/100 114 / 226 / 385 kbps at 25 dB. |
 | 2026-12-02 | **X6: the TUI and carrier-sense fixes** (E11 updated, P2 narrowed): `speedx tui` (Graphicx, a submodule; `make check-no-render`): spectrum and level, stations table, timeline of bursts heard and sent, log with datagrams, settings form (Apply saves and restarts), text to everyone, close a session; `src/app/Settings` (settings, station and TNC shared by run and tui); `KissTnc::setTap`; Station hooks (heard, sent, audio tap, busy, pending). Fixed (Gustavo: "and fix"): the energy carrier sense now measures SpeedX's band only, so the second station hears the first's CALL and waits (no first-CALL collision); detections at the edge of a station's own transmission (deaf) are ignored. Live 12 dB, 3 kB + 1 kB both ways: 15 s, no timeouts (was 36 s, 3 timeouts). |
 | 2026-12-02 | **X6, SpeedX live** (E11, P2 narrowed): the `speedx` program (devices, run, decode, config; INI settings; KISS over TCP and a pseudo-terminal; `--for`); `src/live` (StreamReceiver: bursts found as they begin, decoded once at their end, carrier sense; Station: core on the received audio's clock and the threaded station on a sound card); `src/audio` and `src/radio` brought in (sound in and out, device lists, WAV/FLAC, PTT by serial line, Icom, Yaesu, Kenwood or VOX, the sound-card link; while transmitting it now delivers silence so the clock goes on); `FloorDemodulator::detect` (preambles only, in the newest audio; running sums; levels compared by coherence); `test_live` 4, `test_audio_io` 50. |
 | 2026-12-02 | **Sessions: the connect handshake** (D9, E9, P1 closed): control messages (header kind 3, 12-byte short bursts: CALL, ACCEPT, RESET, BYE with a session id and the sender's callsign); data only within a session, which `send()` opens by itself; the CALL walks down the floor levels when unanswered, the ACCEPT reports the SNR heard (the first rate); a new session starts both directions afresh, re-queuing whole the datagrams not known delivered; data without a session is answered RESET (a restarted station recovers); both calling at once: the lower hash keeps its CALL; BYE closes. API `connected`, `callsignOf`, `disconnect`; `test_link` 18. |
@@ -40,7 +41,7 @@ with every change.
 | `src/live/`, `src/audio/`, `src/radio/`, `src/app/` | live station and streaming receiver; sound in and out; PTT and the sound-card link; the `speedx` program (run, tui, decode) |
 | `external/Graphicx` | submodule: the TUI's widgets |
 | `tools/` | speedx-curve, link-curve, ldpc-design, ldpc-curve |
-| `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25, test_live, test_audio_io |
+| `tests/` | test_fft, test_sim, test_ldpc, test_ofdm, test_floor, test_harq, test_link, test_link_audio, test_kiss, test_ax25, test_live, test_audio_io, test_fm, test_sdr |
 | `docs/PROTOCOL.md`, `docs/RESULTS.md` | the protocol (CC BY 4.0) and the measurements |
 | `external/AX25Toolkit` | submodule, for test_ax25 only |
 
@@ -55,7 +56,7 @@ with every change.
 | R3 | Many stations on one channel; reliable datagrams | done (E5) |
 | R4 | Works with AX.25 programs | KISS TNC, AX25Toolkit sessions (E6) |
 | R5 | Fully free | MIT, specification CC BY 4.0 |
-| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | live program on a sound card done (X6, E11); the TUI, an SDR link and X5 planned |
+| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | live program and TUI on a sound card (X6, E11); FM-Voice, FM-Data and SDR-25/50/100 built and measured (E12, E13); HF-2300, HF-500, Robust and an SDR (HackRF) link to do |
 
 ## 3. Evidence
 
@@ -70,6 +71,8 @@ with every change.
 | E9 | `test_link` 18/18 (sessions) | CALL / ACCEPT with both stations calling at once (one session, callsigns learned both ways); the receiver restarted mid-transfer (40 of 120 datagrams in): RESET, a new session, all 120 delivered in order; the sender restarted: new datagrams delivered after the old ones, no stall; BYE closes both sides; at −9 dB the CALL walks down (3 CALLs) to F2; nobody answering gives up after 8 CALLs (134 s, was 553 s); both ways at once 98 s (80 s before sessions: the two first CALLs collide) |
 | E8 | `link-curve`, 72 transfers over real audio (docs/RESULTS.md) | with IR-HARQ (increments 2 rungs faster) never slower than without, +2 % to +35 % (disturbed fading at 10 dB: 71 s against 108 s); every transfer whole and in order |
 | E7 | `test_harq` 4/4 | one increment decodes every failed codeword 5 dB under the level's threshold (OFDM 64QAM 3/4: 18/18; same bits again: 12/18); floor F4 12/12 |
+| E12 | `test_fm` 7/7, docs/RESULTS.md | the FM paths' SNR and noise slope as asked; every ladder level through its FM path at 40 dB; two engines at 20 dB over each FM path, 4 kB whole; FM-Data 28,351 bps from 25 dB (1.12× VARA FM wide), FM-Voice 8,628 behind a 6 dB limiter, 12,138 behind 9 dB |
+| E13 | `test_sdr` 10/10, docs/RESULTS.md | IQ channel SNR 10.00 dB for 10; every level of SDR-25/50/100 at 35 dB, 120 Hz off; short bursts at 0 dB; 114 / 226 / 385 kbps at 25 dB, the same thresholds for all three |
 | E11 | `test_live` 4/4, `speedx` on this Mac | streaming receiver: 5 kinds of burst, each heard once within 0.16 s of its end; two live stations over simulated audio: 3 + 1 kB at 12 dB in 36 s, 1.5 kB at 3 dB under fading in 53 s, 300 bytes at −7 dB in 56 s; `speedx run` on the Mac's microphone: KISS TCP and pseudo-terminal up, status lines, clean stop; `speedx decode` on a WAV: OFDM data, ACK and floor bursts |
 
 ## 4. Open problems
@@ -85,7 +88,7 @@ with every change.
 
 ## 5. Plan
 
-X4 done → X5 profiles → X6 a live program
+X4 done → X5 profiles (FM, SDR done; HF-2300, HF-500, Robust left) → X6 a live program (sound card done; HackRF IQ link next)
 and streaming receiver → X7 the bit-exact specification. Users of the libraries (in
 their own repositories): modem programs, SDR receivers (decoding), an
 AX.25 / IP / IRC stack.

@@ -210,8 +210,113 @@ Channel::Channel(const ChannelConfig& c) : config_(c), rng_(c.seed), time_(0), l
     }
 }
 
+// An FM link (ChannelConfig::fmPath): the sender's audio chain, FM's noise, the receiver's audio chain.
+std::vector<float> Channel::applyFm(const std::vector<float>& x0) {
+    const ChannelConfig& c = config_;
+    const double fs = c.rate, tau = 750e-6;
+    const bool voice = c.fmPath == 1;
+    const double lo = voice ? 300 : 20, hi = voice ? 3000 : 6000;
+    const std::size_t n = x0.size(), N = pow2(std::max<std::size_t>(2, n));
+    auto freq = [N, fs](std::size_t k) { return (k <= N / 2 ? static_cast<double>(k) : static_cast<double>(N) - k) * fs / N; };
+    auto band = [lo, hi](double f, double edge) {  // raised-cosine edges
+        if (f >= lo && f <= hi) return 1.0;
+        if (f > lo - edge && f < lo) return 0.5 - 0.5 * std::cos(kPi * (f - (lo - edge)) / edge);
+        if (f > hi && f < hi + edge) return 0.5 + 0.5 * std::cos(kPi * (f - hi) / edge);
+        return 0.0;
+    };
+    // the sender: pre-emphasis (voice), the deviation limiter, the audio filter
+    std::vector<Cd> a(N, Cd(0, 0));
+    for (std::size_t i = 0; i < n; ++i) a[i] = Cd(x0[i], 0);
+    if (voice) {
+        fft(a, false);
+        const double norm = std::abs(Cd(1, 2 * kPi * 1000 * tau));  // (unity at 1 kHz)
+        for (std::size_t k = 0; k < N; ++k) {
+            const double f = freq(k), sgn = k <= N / 2 ? 1 : -1;
+            a[k] *= Cd(1, sgn * 2 * kPi * f * tau) / norm;
+        }
+        fft(a, true);
+    }
+    std::vector<float> x(n);
+    for (std::size_t i = 0; i < n; ++i) x[i] = static_cast<float>(a[i].real());
+    const double power = activePower(x);
+    const double papr = c.clipPapr > 0 ? c.clipPapr : voice ? 6 : 9;
+    if (power > 0) {
+        const float peak = static_cast<float>(std::sqrt(power) * std::pow(10.0, papr / 20));
+        for (std::size_t i = 0; i < n; ++i) x[i] = std::max(-peak, std::min(peak, x[i]));
+    }
+    std::vector<Cd> sig(N, Cd(0, 0));
+    for (std::size_t i = 0; i < n; ++i) sig[i] = Cd(x[i], 0);
+    fft(sig, false);
+    // FM's noise after the discriminator: its amplitude rises with frequency
+    std::vector<Cd> noise(N, Cd(0, 0));
+    std::normal_distribution<double> g(0, 1);
+    for (std::size_t i = 0; i < n; ++i) noise[i] = Cd(g(rng_), 0);
+    fft(noise, false);
+    // both through the sender's audio filter (the signal) and the receiver's de-emphasis and filter
+    double ps = 0, pn = 0;
+    for (std::size_t k = 0; k < N; ++k) {
+        const double f = freq(k), sgn = k <= N / 2 ? 1 : -1;
+        Cd h = band(f, voice ? 100 : 300);
+        if (voice) h /= Cd(1, sgn * 2 * kPi * f * tau) / std::abs(Cd(1, 2 * kPi * 1000 * tau));
+        sig[k] *= h * band(f, voice ? 100 : 300);
+        noise[k] *= h * (f / 1000.0);
+        if (f >= lo && f <= hi) ps += std::norm(sig[k]), pn += std::norm(noise[k]);
+    }
+    // the noise scaled for the SNR in the band at the receiver's output
+    const double scale = c.snrDb < 1e8 && pn > 0 ? std::sqrt(ps / pn / std::pow(10.0, c.snrDb / 10)) : 0;
+    for (std::size_t k = 0; k < N; ++k) sig[k] += noise[k] * scale;
+    fft(sig, true);
+    std::vector<float> r(n);
+    for (std::size_t i = 0; i < n; ++i) r[i] = static_cast<float>(sig[i].real());
+    lastSigma_ = scale;
+    return r;
+}
+
+std::vector<std::complex<float> > Channel::applyIQ(const std::vector<std::complex<float> >& in) {
+    const ChannelConfig& c = config_;
+    const double fs = c.rate;
+    const std::size_t n = in.size();
+    std::vector<Cd> z(n), y;
+    double power = 0;
+    std::size_t first = n, last = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        z[i] = Cd(in[i].real(), in[i].imag());
+        if (std::norm(z[i]) > 0) first = std::min(first, i), last = i;
+    }
+    for (std::size_t i = first; i <= last && i < n; ++i) power += std::norm(z[i]);
+    if (last >= first && first < n) power /= static_cast<double>(last - first + 1);
+    if (c.profile.paths.empty()) {
+        y = z;
+    } else {
+        y.assign(n, Cd(0, 0));
+        std::vector<Cd> g;
+        for (std::size_t p = 0; p < c.profile.paths.size(); ++p) {
+            const Path& path = c.profile.paths[p];
+            const std::size_t d = static_cast<std::size_t>(std::floor(path.delayMs * 1e-3 * fs + 0.5));
+            fading_[p].next(n, g);
+            const double w = 2 * kPi * path.shiftHz / fs;
+            for (std::size_t i = d; i < n; ++i) y[i] += gains_[p] * g[i] * std::polar(1.0, w * (time_ + i)) * z[i - d];
+        }
+    }
+    if (c.offsetHz != 0) {
+        const double w = 2 * kPi * c.offsetHz / fs;
+        for (std::size_t i = 0; i < n; ++i) y[i] *= std::polar(1.0, w * (time_ + i));
+    }
+    time_ += static_cast<double>(n);
+    lastSigma_ = 0;
+    if (c.snrDb < 1e8 && power > 0) {  // complex noise over fs: its power in snrBandwidthHz is the signal's / 10^(snr/10)
+        lastSigma_ = std::sqrt(power / std::pow(10.0, c.snrDb / 10) * fs / c.snrBandwidthHz / 2);
+        std::normal_distribution<double> g(0, lastSigma_);
+        for (std::size_t i = 0; i < n; ++i) y[i] += Cd(g(rng_), g(rng_));
+    }
+    std::vector<std::complex<float> > out(n);
+    for (std::size_t i = 0; i < n; ++i) out[i] = std::complex<float>(static_cast<float>(y[i].real()), static_cast<float>(y[i].imag()));
+    return out;
+}
+
 std::vector<float> Channel::apply(const std::vector<float>& audioIn) {
     const ChannelConfig& c = config_;
+    if (c.fmPath > 0) return applyFm(audioIn);
     const double fs = c.rate;
     std::vector<float> x(audioIn);
     // the transmitter: clipping to a peak-to-average ratio

@@ -20,6 +20,8 @@
 
 #include <vector>
 
+#include "speedx/Ofdm.h"
+
 namespace sxlink {
 
 struct Rung {
@@ -33,18 +35,19 @@ struct Rung {
 
 const int kSlotBytes = 116;
 
-// Slowest first.
-const std::vector<Rung>& ladder();
+// Slowest first, for a profile: HF-2750 the floor levels and OFDM 3-14; the FM profiles OFDM 2-14 (FM has
+// no use for the floor: below its threshold the receiver hears only noise), with their own thresholds.
+const std::vector<Rung>& ladder(const speedx::Profile& p = speedx::hf2750());
 // The rung index for an SNR and a margin: the fastest whose threshold + margin <= snr (0 if none).
-int rungFor(double snrDb, double marginDb);
+int rungFor(double snrDb, double marginDb, const speedx::Profile& p = speedx::hf2750());
 // Seconds a burst of n codewords at the rung lasts.
-double burstSeconds(const Rung& r, int codewords);
+double burstSeconds(const Rung& r, int codewords, const speedx::Profile& p = speedx::hf2750());
 // Codewords in a burst of at most `seconds` (at least 1; 1 on single-codeword rungs).
-int codewordsFor(const Rung& r, double seconds);
+int codewordsFor(const Rung& r, double seconds, const speedx::Profile& p = speedx::hf2750());
 // The short burst answering a burst at this rung: the floor level's own after a floor
 // burst (the OFDM short burst holds only down to about -1 dB), else the OFDM one; seconds.
 bool answerIsFloor(const Rung& r);
-double answerSeconds(const Rung& r);
+double answerSeconds(const Rung& r, const speedx::Profile& p = speedx::hf2750());
 // The rung's LDPC lifting size (64 or 256) and the mother-codeword bits one sending of a codeword brings.
 int rungZ(const Rung& r);
 int rungCodedBits(const Rung& r);

@@ -24,13 +24,13 @@ namespace {
 const unsigned kEveryone = 0xFFF;
 const double kNaN = std::numeric_limits<double>::quiet_NaN();
 
-double shortSeconds(bool floor, int level) {
+double shortSeconds(bool floor, int level, const speedx::Profile& p) {
     const speedx::FloorLevel* l = floor ? speedx::floorLevelByNumber(level) : 0;
-    return l ? speedx::FloorModulator::shortDuration(*l) : speedx::Modulator::shortDuration();
+    return l ? speedx::FloorModulator::shortDuration(*l) : speedx::Modulator::shortDuration(p);
 }
 
-int rungIndex(bool floor, int level) {
-    const std::vector<Rung>& l = ladder();
+int rungIndex(bool floor, int level, const speedx::Profile& p) {
+    const std::vector<Rung>& l = ladder(p);
     for (std::size_t i = 0; i < l.size(); ++i)
         if (l[i].floor == floor && l[i].level == level) return static_cast<int>(i);
     return -1;
@@ -179,11 +179,11 @@ bool Engine::broadcast(const std::vector<std::uint8_t>& d, std::string& error) {
 }
 
 int Engine::rungOf(const Peer& p) const {
-    if (p.haveReported) return rungFor(p.reported, p.margin);
-    if (p.haveHeard) return rungFor(p.heardSnr, p.margin);
+    if (p.haveReported) return rungFor(p.reported, p.margin, prof());
+    if (p.haveHeard) return rungFor(p.heardSnr, p.margin, prof());
     // nothing known yet: as if the start rung had 3 dB to spare; each timeout's margin moves it down
-    const int start = std::max(0, std::min(cfg_.startRung, static_cast<int>(ladder().size()) - 1));
-    return rungFor(ladder()[static_cast<std::size_t>(start)].thresholdDb + 3.0, p.margin);
+    const int start = std::max(0, std::min(cfg_.startRung, static_cast<int>(ladder(prof()).size()) - 1));
+    return rungFor(ladder(prof())[static_cast<std::size_t>(start)].thresholdDb + 3.0, p.margin, prof());
 }
 
 // Something to send to this peer: a BYE, a CALL, or (in a session) data.
@@ -295,17 +295,17 @@ bool Engine::buildData(Peer& p, double now, Tx& out) {
     bool faster = false;
     if (cfg_.harq && cfg_.harqStep > 0 && !p.irPending.empty()) {
         int up = ri;
-        for (int k = ri + 1; k < static_cast<int>(ladder().size()) && k <= ri + cfg_.harqStep; ++k)
-            if (!ladder()[static_cast<std::size_t>(k)].single && rungZ(ladder()[static_cast<std::size_t>(k)]) == p.irPending[0].z) up = k;
+        for (int k = ri + 1; k < static_cast<int>(ladder(prof()).size()) && k <= ri + cfg_.harqStep; ++k)
+            if (!ladder(prof())[static_cast<std::size_t>(k)].single && rungZ(ladder(prof())[static_cast<std::size_t>(k)]) == p.irPending[0].z) up = k;
         faster = up != ri;
         ri = up;
     }
-    const Rung& r = ladder()[static_cast<std::size_t>(ri)];
+    const Rung& r = ladder(prof())[static_cast<std::size_t>(ri)];
     // longer bursts while no third station has been heard lately (two stations alone: fewer turnarounds)
     bool alone = true;
     for (std::map<unsigned, double>::const_iterator i = lastHeard_.begin(); i != lastHeard_.end(); ++i)
         if (i->first != p.hash && now - i->second < 60) alone = false;
-    const int maxCw = codewordsFor(r, alone ? std::max(cfg_.maxBurst, cfg_.maxBurstAlone) : cfg_.maxBurst);
+    const int maxCw = codewordsFor(r, alone ? std::max(cfg_.maxBurst, cfg_.maxBurstAlone) : cfg_.maxBurst, prof());
     out = Tx();
     out.kind = kData;
     out.peer = p.hash;
@@ -385,17 +385,17 @@ bool Engine::buildData(Peer& p, double now, Tx& out) {
     }
     if (out.codewords.empty()) return false;
     p.lastGroups = groups;
-    out.duration = burstSeconds(r, static_cast<int>(out.codewords.size()));
+    out.duration = burstSeconds(r, static_cast<int>(out.codewords.size()), prof());
     awaiting_ = true;
     awaitPeer_ = p.hash;
     inFlight_ = chosen;
-    ackDeadline_ = now + out.duration + cfg_.ackGap + answerSeconds(r) + cfg_.ackGrace;
+    ackDeadline_ = now + out.duration + cfg_.ackGap + answerSeconds(r, prof()) + cfg_.ackGrace;
     return true;
 }
 
 // A CALL or a BYE: a short burst at the floor level the rate would choose (else the OFDM one).
 bool Engine::buildControl(Peer& p, int type, double now, Tx& out) {
-    const Rung& r = ladder()[static_cast<std::size_t>(rungOf(p))];
+    const Rung& r = ladder(prof())[static_cast<std::size_t>(rungOf(p))];
     Control c;
     c.type = type;
     c.session = p.session;
@@ -410,7 +410,7 @@ bool Engine::buildControl(Peer& p, int type, double now, Tx& out) {
     out.header.source = self_;
     out.header.destination = p.hash;
     out.shortData = encodeControl(c);
-    out.duration = r.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(r.level)) : speedx::Modulator::shortDuration();
+    out.duration = r.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(r.level)) : speedx::Modulator::shortDuration(prof());
     if (type == kCall) {
         awaiting_ = true;
         awaitCall_ = true;
@@ -476,9 +476,9 @@ void Engine::answer(const Rx& rx, int kind, const std::vector<std::uint8_t>& dat
 
 bool Engine::buildBroadcast(double now, Tx& out) {
     (void)now;
-    const int ri = std::max(0, std::min(cfg_.broadcastRung, static_cast<int>(ladder().size()) - 1));
-    const Rung& r = ladder()[static_cast<std::size_t>(ri)];
-    const int maxCw = codewordsFor(r, cfg_.maxBurst);
+    const int ri = std::max(0, std::min(cfg_.broadcastRung, static_cast<int>(ladder(prof()).size()) - 1));
+    const Rung& r = ladder(prof())[static_cast<std::size_t>(ri)];
+    const int maxCw = codewordsFor(r, cfg_.maxBurst, prof());
     const std::size_t cap = static_cast<std::size_t>(r.floor ? speedx::floorCodewordCapacity(*speedx::floorLevelByNumber(r.level))
                                                              : speedx::codewordCapacity(*speedx::levelByNumber(r.level)));
     out = Tx();
@@ -535,7 +535,7 @@ bool Engine::buildBroadcast(double now, Tx& out) {
         out.codewords.push_back(cw);
     }
     if (out.codewords.empty()) return false;
-    out.duration = burstSeconds(r, static_cast<int>(out.codewords.size()));
+    out.duration = burstSeconds(r, static_cast<int>(out.codewords.size()), prof());
     return true;
 }
 
@@ -548,11 +548,11 @@ void Engine::heard(const Rx& rx, double now) {
     if (src == self_) return;
     lastHeard_[src] = now;
     const int kind = static_cast<int>(b.header.flags & 3);
-    const int ri = b.header.codewords > 0 ? rungIndex(rx.floor, b.header.level) : -1;
+    const int ri = b.header.codewords > 0 ? rungIndex(rx.floor, b.header.level, prof()) : -1;
     if (kind == kData && b.header.codewords > 0) {
         // the channel is held until this burst's ACK is over (ours to send, or another station's)
-        const Rung& r = ladder()[static_cast<std::size_t>(ri >= 0 ? ri : 0)];
-        reserve(rx.end + cfg_.ackGap + answerSeconds(r) + 0.2);
+        const Rung& r = ladder(prof())[static_cast<std::size_t>(ri >= 0 ? ri : 0)];
+        reserve(rx.end + cfg_.ackGap + answerSeconds(r, prof()) + 0.2);
         if (dst == self_) onData(rx, now);
     } else if (kind == kAck && b.shortOk) {
         reserve(rx.end + 0.2);
@@ -563,7 +563,7 @@ void Engine::heard(const Rx& rx, double now) {
     } else if (kind == kControl && b.shortOk) {
         Control c;
         // a CALL holds the channel until its ACCEPT (as long as the CALL) is over
-        if (decodeControl(b.shortData, c) && c.type == kCall) reserve(rx.end + cfg_.ackGap + shortSeconds(rx.floor, rx.burst.header.level) + 0.2);
+        if (decodeControl(b.shortData, c) && c.type == kCall) reserve(rx.end + cfg_.ackGap + shortSeconds(rx.floor, rx.burst.header.level, prof()) + 0.2);
         else reserve(rx.end + 0.2);
         if (dst == self_) onControl(rx, now);
     }
@@ -642,8 +642,8 @@ void Engine::onData(const Rx& rx, double now) {
     // a burst of increments: codeword i completes the i-th codeword kept from the last data burst; what still
     // fails is kept, in order, for the next one (z 0: nothing to add to, kept only to hold the order)
     const bool increment = (b.header.flags & speedx::kIncrement) != 0;
-    const int ri = rungIndex(rx.floor, b.header.level);
-    const int z = ri >= 0 ? rungZ(ladder()[static_cast<std::size_t>(ri)]) : 0;
+    const int ri = rungIndex(rx.floor, b.header.level, prof());
+    const int z = ri >= 0 ? rungZ(ladder(prof())[static_cast<std::size_t>(ri)]) : 0;
     std::vector<speedx::SoftCodeword> kept;
     const std::size_t increments = increment ? p.stored.size() : 0;  // (the first ones; new codewords after them)
     for (std::size_t i = 0; i < b.codewords.size(); ++i) {
@@ -831,7 +831,7 @@ bool Engine::poll(double now, Tx& out) {
         out.header.source = self_;
         out.header.destination = a.peer;
         out.shortData = a.data;
-        out.duration = a.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(a.level)) : speedx::Modulator::shortDuration();
+        out.duration = a.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(a.level)) : speedx::Modulator::shortDuration(prof());
         txEnd_ = now + out.duration;
         contending_ = false;
         // the turn passes to us: data of ours may follow the ACK without contending

@@ -1,14 +1,14 @@
 # libspeedx — the physical layer
 
 SpeedX's physical layer (design and specification: [docs/PROTOCOL.md](../../docs/PROTOCOL.md);
-measurements: [docs/RESULTS.md](../../docs/RESULTS.md)): codewords in, 48 kHz audio
-out, and back. Strict C++11, no dependencies (its own FFT). MIT.
+measurements: [docs/RESULTS.md](../../docs/RESULTS.md)): codewords in, audio (or, for
+the SDR profiles, complex baseband) out, and back. Strict C++11, no dependencies (its own FFT). MIT.
 
 | Part | Files | What |
 |---|---|---|
 | LDPC code | `Ldpc.h/.cpp`, `LdpcTables.cpp` | rate-compatible QC-LDPC, 8/9 down to 1/4, K = 1024 (z 64) or 4096 (z 256); encoder; sum-product / min-sum decoder (posteriors on request) |
 | Code design | `LdpcDesign.h/.cpp` | PEXIT thresholds, protograph search, lifting (used by `tools/ldpc-design` to make `LdpcTables.cpp`) |
-| OFDM levels | `Ofdm.h/.cpp` | HF-2750 bursts, levels 2-14 (BPSK 1/4 … 256QAM 7/8), 0 dB and up |
+| OFDM levels | `Ofdm.h/.cpp` | bursts at levels 2-14 (BPSK 1/4 … 256QAM 7/8), 0 dB and up, on a `Profile`: `hf2750()` (SSB audio, the default), `fmVoice()` and `fmData()` (an FM radio's audio), `sdr25()`, `sdr50()`, `sdr100()` (complex baseband: `burstIQ`, `receiveIQ`); `profileNamed("fm-data")`. Clip-and-filter keeps the peak-to-average ratio low (8.5-12 dB by modulation) |
 | Floor levels | `Floor.h/.cpp` | bursts for signals below the noise, F0-F4 (BPSK 1/48 … QPSK 1/4), -15 to 0 dB |
 | IR-HARQ | `Harq.h/.cpp` | `SoftCodeword`: a failed codeword's soft values kept by mother-codeword position; increments (`Codeword::offset`, header flag `kIncrement`) added and decoded |
 | FFT | `Fft.h/.cpp` | complex FFT of any length (radix-2, Bluestein) |
@@ -44,6 +44,10 @@ for (const speedx::Burst& x : b)
         for (const speedx::Codeword& c : x.codewords)
             if (c.ok) use(x.header.source, c.sequence, c.data);
 ```
+
+Other profiles: `speedx::Modulator m(speedx::fmData())` and `speedx::Demodulator d(speedx::fmData())`;
+for an SDR profile, `m.burstIQ(h, cws, iq, error)` and `d.receiveIQ(iq)` (the band sits
+above DC: `profile.lowHz()` to `highHz()`).
 
 Level numbers belong to the burst kind: OFDM bursts use 2-14, floor bursts F0-F4
 (0-4). Tests: `tests/test_ldpc.cpp`, `tests/test_ofdm.cpp`, `tests/test_floor.cpp`.

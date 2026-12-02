@@ -16,7 +16,7 @@
 
 namespace sxlive {
 
-Core::Core(const Config& c) : cfg_(c), engine_(c.link), rx_(c.receiver), txEnd_(-1), heard_(0) {}
+Core::Core(const Config& c) : cfg_(c), engine_(c.link), rx_(c.receiver), phy_(*c.link.profile), txEnd_(-1), heard_(0) {}
 
 void Core::receive(const float* x, std::size_t n) {
     if (!transmitting()) {

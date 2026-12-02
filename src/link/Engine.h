@@ -139,7 +139,7 @@ public:
     struct Config {
         Config()
             : slotTime(0.1), persistence(128), ackGap(0.3), ackGrace(0.6), maxBurst(4.0), maxBurstAlone(8.0), window(64), maxRetries(20), broadcastRung(4),
-              startRung(4), harq(true), harqStep(2), maxCalls(8), seed(1) {}
+              startRung(4), harq(true), harqStep(2), maxCalls(8), seed(1), profile(&speedx::hf2750()) {}
         std::string callsign;   // required
         double slotTime;        // s (KISS SLOTTIME)
         int persistence;        // 0..255 (KISS P): p = (P + 1) / 256
@@ -155,6 +155,7 @@ public:
         int harqStep;           // increments go up to this many rungs faster (same LDPC size): shorter
         int maxCalls;           // CALLs without an answer before the peer's queue is dropped
         unsigned seed;
+        const speedx::Profile* profile;  // the radio path: HF-2750, FM voice or FM data (its ladder, its bursts)
     };
     typedef std::function<void(unsigned from, const std::vector<std::uint8_t>& datagram, bool broadcast)> Deliver;
 
@@ -242,6 +243,7 @@ private:
     };
 
     Peer& peer(unsigned hash);
+    const speedx::Profile& prof() const { return *cfg_.profile; }
     int rungOf(const Peer& p) const;
     bool hasWork() const;
     static bool peerWork(const Peer& p);

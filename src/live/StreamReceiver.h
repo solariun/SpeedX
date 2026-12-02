@@ -45,12 +45,13 @@ namespace sxlive {
 class StreamReceiver {
 public:
     struct Config {
-        Config() : hop(0.1), floorHop(0.5), floor(true), keepSeconds(45), busyDb(4) {}
+        Config() : hop(0.1), floorHop(0.5), floor(true), keepSeconds(45), busyDb(4), profile(&speedx::hf2750()) {}
         double hop;          // s of new audio between looks for OFDM bursts
         double floorHop;     // ... and for floor bursts (their preambles are long; only the end must be on time)
         bool floor;          // look for floor bursts too
         double keepSeconds;  // audio kept
-        double busyDb;       // energy in SpeedX's band (250-2800 Hz) over its noise floor that counts as busy
+        double busyDb;       // energy in the profile's band over its noise floor that counts as busy
+        const speedx::Profile* profile;  // HF-2750 (floor levels too), FM voice or FM data
     };
 
     explicit StreamReceiver(const Config& c = Config());
@@ -84,6 +85,7 @@ private:
     std::vector<Pending> done_;  // bursts decoded or dropped lately
     sxlink::Phy phy_;
     speedx::Demodulator ofdm_;
+    const speedx::Profile& prof() const { return *cfg_.profile; }
     speedx::FloorDemodulator floorDemod_;
     double shortPower_, noiseFloor_;
     double deafUntil_;  // the end of the last stretch pushed deaf (stream seconds)

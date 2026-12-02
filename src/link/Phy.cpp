@@ -16,6 +16,8 @@
 
 namespace sxlink {
 
+Phy::Phy(const speedx::Profile& p) : p_(&p), mod_(p), demod_(p) {}
+
 bool Phy::render(const Tx& tx, speedx::Audio& out, std::string& error, float amplitude) const {
     if (tx.floor) {
         if (tx.isShort) return fmod_.shortBurst(tx.header, tx.shortData, out, error, amplitude);
@@ -25,15 +27,15 @@ bool Phy::render(const Tx& tx, speedx::Audio& out, std::string& error, float amp
     return mod_.burst(tx.header, tx.codewords, out, error, amplitude);
 }
 
-double Phy::lengthOf(const speedx::Burst& b, bool floor) {
+double Phy::lengthOf(const speedx::Burst& b, bool floor, const speedx::Profile& p) {
     if (floor) {
         const speedx::FloorLevel* l = speedx::floorLevelByNumber(b.header.level);
         if (!l) return 0;
         return b.header.codewords == 0 ? speedx::FloorModulator::shortDuration(*l) : speedx::FloorModulator::duration(*l, b.header.codewords);
     }
-    if (b.header.codewords == 0) return speedx::Modulator::shortDuration();
+    if (b.header.codewords == 0) return speedx::Modulator::shortDuration(p);
     const speedx::Level* l = speedx::levelByNumber(b.header.level);
-    return l ? speedx::Modulator::duration(*l, b.header.codewords) : 0;
+    return l ? speedx::Modulator::duration(*l, b.header.codewords, p) : 0;
 }
 
 std::vector<Rx> Phy::hear(const speedx::Audio& x, double start, bool floor) const {
@@ -44,10 +46,10 @@ std::vector<Rx> Phy::hear(const speedx::Audio& x, double start, bool floor) cons
         Rx r;
         r.floor = false;
         r.burst = a[i];
-        r.end = start + a[i].when + lengthOf(a[i], false);
+        r.end = start + a[i].when + lengthOf(a[i], false, *p_);
         out.push_back(r);
     }
-    if (floor) {
+    if (floor && p_ == &speedx::hf2750()) {  // (the floor levels are HF-2750's)
         const std::vector<speedx::Burst> b = fdemod_.receive(x);
         for (std::size_t i = 0; i < b.size(); ++i) {
             if (!b[i].headerOk) continue;

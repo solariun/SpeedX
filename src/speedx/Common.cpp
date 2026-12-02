@@ -178,6 +178,22 @@ std::vector<std::complex<double> > analyticOf(const Audio& x, double lo, double 
     return a;
 }
 
+std::vector<std::complex<double> > bandOf(const std::vector<std::complex<double> >& z, double rate, double lo, double hi) {
+    std::size_t N = 1;
+    while (N < z.size()) N <<= 1;
+    std::vector<std::complex<double> > a(N, std::complex<double>(0, 0));
+    std::copy(z.begin(), z.end(), a.begin());
+    Fft fft(N);
+    fft.transform(a, false);
+    for (std::size_t k = 0; k < N; ++k) {
+        const double f = (k < N / 2 ? static_cast<double>(k) : static_cast<double>(k) - static_cast<double>(N)) * rate / static_cast<double>(N);
+        if (f < lo || f > hi) a[k] = 0;
+    }
+    fft.transform(a, true);
+    a.resize(z.size());
+    return a;
+}
+
 // ---- pilots and the channel ------------------------------------------------------------------
 const std::uint32_t kPilotSeed = 0x5BEE86u;
 

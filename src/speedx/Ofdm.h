@@ -42,6 +42,7 @@ namespace speedx {
 
 typedef std::complex<double> Cx;
 typedef std::vector<float> Audio;  // 48 kHz, real
+typedef std::vector<std::complex<float> > IQ;  // complex baseband (an SDR profile's rate)
 
 // ---- the profile -----------------------------------------------------------------
 struct Profile {
@@ -52,8 +53,28 @@ struct Profile {
     int cpNormal;    // 240 samples (5 ms)
     int cpShort;     // 120 (2.5 ms)
     int headerSymbols;  // 6
+    const char* name;
+    bool iq;         // complex baseband for an SDR (else real audio for a transceiver)
+    double lowHz() const { return static_cast<double>(firstBin) * rate / fftSize; }
+    double highHz() const { return static_cast<double>(firstBin + carriers) * rate / fftSize; }
 };
+// HF through an SSB transceiver: 54 carriers 50 Hz apart, 200-2900 Hz, 5 ms prefix.
 const Profile& hf2750();
+// An FM transceiver's microphone and speaker: 32 carriers 75 Hz apart, 450-2850 Hz, 1 ms prefix
+// (FM has no multipath worth a longer one); the channel estimate absorbs pre- and de-emphasis.
+const Profile& fmVoice();
+// An FM transceiver's 9600 data port (flat audio): 55 carriers 100 Hz apart, 300-5800 Hz, 1 ms prefix.
+const Profile& fmData();
+// For an SDR (the HackRF) with no transceiver: complex baseband, the carriers above 0 Hz (an SDR's
+// LO leak and DC offset sit there), a 0.5 ms prefix; each rate divides the HackRF's 2.016 MS/s.
+//   SDR-25:  96 kS/s,  62 carriers 400 Hz apart, 2-26.8 kHz
+//   SDR-50:  144 kS/s, 100 carriers 500 Hz apart, 3-53 kHz
+//   SDR-100: 252 kS/s, 100 carriers 1 kHz apart, 5-105 kHz
+const Profile& sdr25();
+const Profile& sdr50();
+const Profile& sdr100();
+// By name ("hf2750", "fm-voice", "fm-data", "sdr-25", "sdr-50", "sdr-100"); null if none.
+const Profile* profileNamed(const std::string& name);
 
 struct Level {
     int number;      // 2..14
@@ -70,7 +91,9 @@ const std::vector<Level>& levels();
 const Level* levelByNumber(int n);
 // Bytes of data one codeword of the level carries.
 int codewordCapacity(const Level& l);
-// Data cells in symbol s (after the header), carriers minus pilots.
+// Whether carrier c of symbol s (counted after the preambles) is a pilot: both edges and every 8th,
+// staggered by 2 a symbol.  (The 2-argument form: HF-2750's 54 carriers.)
+bool isPilot(int s, int c, int carriers);
 bool isPilot(int s, int c);
 
 // ---- what a burst carries ------------------------------------------------------------
@@ -105,7 +128,8 @@ const int kShortBytes = 12;
 // ---- transmit -------------------------------------------------------------------------
 class Modulator {
 public:
-    Modulator();
+    explicit Modulator(const Profile& p = hf2750());
+    const Profile& profile() const { return *p_; }
     // A burst as audio (peak `amplitude`).  false + error when the level is
     // unknown, there are 0 or more than 63 codewords, or one is too long.
     bool burst(const Header& h, const std::vector<Codeword>& codewords, Audio& out, std::string& error, float amplitude = 0.5f) const;
@@ -113,11 +137,17 @@ public:
     // kShortBytes bytes, convolutionally coded with a CRC-16 - for ACKs and
     // other control messages.  false + error when data is not kShortBytes long.
     bool shortBurst(const Header& h, const std::vector<std::uint8_t>& data, Audio& out, std::string& error, float amplitude = 0.5f) const;
-    static double shortDuration();
+    // The same as complex baseband (an SDR profile; peak |z| = amplitude).
+    bool burstIQ(const Header& h, const std::vector<Codeword>& codewords, IQ& out, std::string& error, float amplitude = 0.5f) const;
+    bool shortBurstIQ(const Header& h, const std::vector<std::uint8_t>& data, IQ& out, std::string& error, float amplitude = 0.5f) const;
+    static double shortDuration(const Profile& p = hf2750());
     // How long a burst of n codewords at a level lasts, seconds.
-    static double duration(const Level& l, int codewords);
+    static double duration(const Level& l, int codewords, const Profile& p = hf2750());
     // Net payload rate of a level while sending a burst of n codewords, bits/s.
-    static double netRate(const Level& l, int codewords);
+    static double netRate(const Level& l, int codewords, const Profile& p = hf2750());
+
+private:
+    const Profile* p_;
 };
 
 // ---- receive --------------------------------------------------------------------------
@@ -135,12 +165,16 @@ struct Burst {
 
 class Demodulator {
 public:
-    Demodulator();
+    explicit Demodulator(const Profile& p = hf2750());
+    const Profile& profile() const;
     ~Demodulator();
     // Every burst in x (48 kHz audio), in order.
     std::vector<Burst> receive(const Audio& x) const;
+    // Every burst in complex baseband (an SDR profile, at its rate).
+    std::vector<Burst> receiveIQ(const IQ& x) const;
 
 private:
+    std::vector<Burst> receiveBaseband(const std::vector<Cx>& z0) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

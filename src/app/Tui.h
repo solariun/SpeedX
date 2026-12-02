@@ -10,7 +10,7 @@
 //  speedx tui: the station of `speedx run`, with its KISS TNC, in a
 //  terminal interface made of Graphicx widgets only (the program draws
 //  nothing itself: make check-no-render):
-//    - the received audio's spectrum (0-3 kHz, SpeedX's band marked) and
+//    - the received audio's spectrum (0-6 kHz, the profile's band marked) and
 //      level;
 //    - the stations: callsign, session, rate, the SNR each reports, margin,
 //      what is queued and in flight;

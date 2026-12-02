@@ -86,7 +86,7 @@ private:
 
 struct ChannelConfig {
     ChannelConfig()
-        : snrDb(1e9), snrBandwidthHz(2500), offsetHz(0), clockPpm(0), ssbLowHz(0), ssbHighHz(0), clipPapr(0), fmEmphasis(0), rate(48000),
+        : snrDb(1e9), snrBandwidthHz(2500), offsetHz(0), clockPpm(0), ssbLowHz(0), ssbHighHz(0), clipPapr(0), fmEmphasis(0), fmPath(0), rate(48000),
           seed(1) {}
     Profile profile;        // no paths: no fading
     double snrDb;           // >= 1e8: no noise
@@ -96,6 +96,13 @@ struct ChannelConfig {
     double ssbLowHz, ssbHighHz;  // an SSB filter's passband (0, 0: none)
     double clipPapr;        // clip to this peak-to-average ratio, dB (0: none)
     int fmEmphasis;         // 0 none; 1 the receiver de-emphasises without pre-emphasis (750 us)
+    // An FM link instead of the HF one (fading, offset and the SSB filter then do not apply):
+    //   1 microphone and speaker: the sender pre-emphasises (750 us), limits the deviation (clipPapr,
+    //     default 6 dB) and filters to 3 kHz; the receiver's noise rises with frequency (FM's
+    //     discriminator), it de-emphasises and filters to 300-3000 Hz;
+    //   2 the 9600 data port: flat audio to 6 kHz, a milder limiter (default 9 dB), the same noise.
+    // snrDb is then the SNR in the path's own audio band, at the receiver's output.
+    int fmPath;
     double rate;            // samples per second
     std::uint32_t seed;
 };
@@ -109,11 +116,15 @@ public:
     // it).  The signal's power for the SNR is measured from its first to its
     // last non-zero sample, so silence around a frame does not count.
     std::vector<float> apply(const std::vector<float>& audio);
+    // Complex baseband (an SDR's IQ at `rate`): the paths, the offset, complex noise at snrDb in
+    // snrBandwidthHz (set it to the signal's bandwidth); no SSB filter, no FM.
+    std::vector<std::complex<float> > applyIQ(const std::vector<std::complex<float> >& iq);
 
     // The noise standard deviation apply() used last (per real sample).
     double lastNoiseSigma() const { return lastSigma_; }
 
 private:
+    std::vector<float> applyFm(const std::vector<float>& audio);
     ChannelConfig config_;
     std::vector<Fading> fading_;
     std::vector<double> gains_;   // per path, amplitude

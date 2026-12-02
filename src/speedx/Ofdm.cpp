@@ -115,11 +115,14 @@ void synth(const Fft& fft, const std::vector<Cx>& carriers, const Profile& p, st
     for (std::size_t i = 0; i < time.size(); ++i) time[i] *= static_cast<double>(p.fftSize);
 }
 
+// P1: only the carriers on even FFT bins (its two halves then repeat; on odd bins they would come out negated
+// and the offset estimate half a period off), a chirp across them.
 std::vector<Cx> preamble1(const Profile& p) {
     std::vector<Cx> c(static_cast<std::size_t>(p.carriers), Cx(0, 0));
-    const int L = (p.carriers + 1) / 2;
-    for (int i = 0; i < p.carriers; i += 2) {
-        const int m = i / 2;
+    const int first = (p.firstBin % 2) ? 1 : 0;
+    const int L = (p.carriers - first + 1) / 2;
+    for (int i = first; i < p.carriers; i += 2) {
+        const int m = (i - first) / 2;
         c[static_cast<std::size_t>(i)] = std::polar(std::sqrt(2.0), -kPi * m * (m + 1) / L);
     }
     return c;
@@ -133,7 +136,7 @@ std::vector<Cx> preamble2(const Profile& p) {
 
 int dataCells(int s, const Profile& p) {
     int n = 0;
-    for (int c = 0; c < p.carriers; ++c) n += !isPilot(s, c);
+    for (int c = 0; c < p.carriers; ++c) n += !isPilot(s, c, p.carriers);
     return n;
 }
 
@@ -154,8 +157,43 @@ bool parseHeader(const std::vector<std::uint8_t>& b, Header& h) {
 // ---- profile and levels ---------------------------------------------------------------------
 
 const Profile& hf2750() {
-    static const Profile p = {48000, 960, 4, 54, 240, 120, 6};
+    static const Profile p = {48000, 960, 4, 54, 240, 120, 6, "hf2750", false};
     return p;
+}
+
+const Profile& fmVoice() {
+    static const Profile p = {48000, 640, 6, 32, 48, 48, 6, "fm-voice", false};
+    return p;
+}
+
+const Profile& fmData() {
+    static const Profile p = {48000, 480, 3, 55, 48, 48, 6, "fm-data", false};
+    return p;
+}
+
+const Profile& sdr25() {
+    static const Profile p = {96000, 240, 5, 62, 48, 48, 6, "sdr-25", true};
+    return p;
+}
+
+const Profile& sdr50() {
+    static const Profile p = {144000, 288, 6, 100, 72, 72, 6, "sdr-50", true};
+    return p;
+}
+
+const Profile& sdr100() {
+    static const Profile p = {252000, 252, 5, 100, 126, 126, 6, "sdr-100", true};
+    return p;
+}
+
+const Profile* profileNamed(const std::string& name) {
+    if (name == "sdr-25" || name == "sdr25") return &sdr25();
+    if (name == "sdr-50" || name == "sdr50") return &sdr50();
+    if (name == "sdr-100" || name == "sdr100") return &sdr100();
+    if (name == "hf2750" || name == "hf" || name == "hf-2750") return &hf2750();
+    if (name == "fm-voice" || name == "fmvoice") return &fmVoice();
+    if (name == "fm-data" || name == "fmdata") return &fmData();
+    return 0;
 }
 
 const std::vector<Level>& levels() {
@@ -180,10 +218,9 @@ const Level* levelByNumber(int n) {
 
 int codewordCapacity(const Level& l) { return kInfoCols * l.z / 8 - 7; }  // (sequence, length 2, CRC-32 4)
 
-bool isPilot(int s, int c) {
-    const Profile& p = hf2750();
-    return c == 0 || c == p.carriers - 1 || (c % 8) == 2 * (s % 4);
-}
+bool isPilot(int s, int c, int carriers) { return c == 0 || c == carriers - 1 || (c % 8) == 2 * (s % 4); }
+
+bool isPilot(int s, int c) { return isPilot(s, c, hf2750().carriers); }
 
 unsigned stationHash(const std::string& callsign) {
     std::uint32_t h = 2166136261u;
@@ -197,10 +234,9 @@ unsigned stationHash(const std::string& callsign) {
 
 // ---- transmit -----------------------------------------------------------------------------------
 
-Modulator::Modulator() {}
+Modulator::Modulator(const Profile& p) : p_(&p) {}
 
-double Modulator::duration(const Level& l, int codewords) {
-    const Profile& p = hf2750();
+double Modulator::duration(const Level& l, int codewords, const Profile& p) {
     const LdpcCode code(l.z);
     const long bits = static_cast<long>(codewords) * code.txBits(l.num, l.den);
     const long cells = (bits + l.bps - 1) / l.bps;
@@ -212,7 +248,7 @@ double Modulator::duration(const Level& l, int codewords) {
     return static_cast<double>(samples) / p.rate;
 }
 
-double Modulator::netRate(const Level& l, int codewords) { return codewords * codewordCapacity(l) * 8.0 / duration(l, codewords); }
+double Modulator::netRate(const Level& l, int codewords, const Profile& p) { return codewords * codewordCapacity(l) * 8.0 / duration(l, codewords, p); }
 
 namespace {
 
@@ -221,19 +257,43 @@ const int kShortSymbols = 11;
 const int kShortCoded = 2 * (kShortBytes * 8 + 16 + 6);  // 236
 
 // The burst from its header and its data symbols' bits (L = the cells' bits, already scrambled).
-void emitBurst(const Header& h, const Level* lv, int dataSymbols, const std::vector<std::uint8_t>& bits, Audio& out, float amplitude) {
-    const Profile& p = hf2750();
+// Clip-and-filter (docs/PROTOCOL.md §3.4): the symbol's real waveform clipped at paprDb over its RMS, the
+// distortion outside the carriers dropped, the pilots put back exact; twice.  Lower peaks, so more average
+// power from the same transmitter, and nothing for a radio's limiter or amplifier to clip.
+void clipFilter(const Fft& fft, const Profile& p, int s, double paprDb, std::vector<Cx>& carriers) {
+    const int N = p.fftSize;
+    std::vector<Cx> t;
+    for (int pass = 0; pass < 2; ++pass) {
+        synth(fft, carriers, p, t);
+        double pw = 0;
+        for (int i = 0; i < N; ++i) pw += t[static_cast<std::size_t>(i)].real() * t[static_cast<std::size_t>(i)].real();
+        const double a = std::sqrt(pw / N) * std::pow(10.0, paprDb / 20);
+        std::vector<Cx> x(static_cast<std::size_t>(N));
+        for (int i = 0; i < N; ++i) x[static_cast<std::size_t>(i)] = Cx(std::max(-a, std::min(a, t[static_cast<std::size_t>(i)].real())), 0);
+        fft.transform(x, false);
+        for (int c = 0; c < p.carriers; ++c) {
+            if (isPilot(s, c, p.carriers)) continue;
+            carriers[static_cast<std::size_t>(c)] = x[static_cast<std::size_t>(p.firstBin + c)] * (2.0 / N);
+        }
+    }
+}
+
+// The PAPR of the real waveform a level's cells allow (its envelope's about 3 dB lower): 8.5 dB on
+// BPSK/QPSK, 10 on 16QAM, 11 on 64QAM, 12 on 256QAM.
+double paprFor(int bps) { return bps <= 2 ? 8.5 : bps == 4 ? 10.0 : bps == 6 ? 11.0 : 12.0; }
+
+void emitBurst(const Profile& p, const Header& h, const Level* lv, int dataSymbols, const std::vector<std::uint8_t>& bits, std::vector<Cx>& sig) {
     // header: convolutional code, repeated over the header's data cells, scrambled
     const std::vector<std::uint8_t> hcoded = convEncode(headerBits(h));
     const std::vector<std::uint8_t> hscr = bitSequence(kHeaderSeed, 1024);
 
     Fft fft(static_cast<std::size_t>(p.fftSize));
     std::vector<Cx> carriers(static_cast<std::size_t>(p.carriers)), time;
-    std::vector<double> sig;
+    sig.clear();
     auto emit = [&](int cp) {
         synth(fft, carriers, p, time);
-        for (int i = p.fftSize - cp; i < p.fftSize; ++i) sig.push_back(time[static_cast<std::size_t>(i)].real());
-        for (int i = 0; i < p.fftSize; ++i) sig.push_back(time[static_cast<std::size_t>(i)].real());
+        for (int i = p.fftSize - cp; i < p.fftSize; ++i) sig.push_back(time[static_cast<std::size_t>(i)]);
+        for (int i = 0; i < p.fftSize; ++i) sig.push_back(time[static_cast<std::size_t>(i)]);
     };
     carriers = preamble1(p);
     emit(p.cpNormal);
@@ -242,13 +302,14 @@ void emitBurst(const Header& h, const Level* lv, int dataSymbols, const std::vec
     std::size_t hAt = 0;
     for (int s = 0; s < p.headerSymbols; ++s) {
         for (int c = 0; c < p.carriers; ++c) {
-            if (isPilot(s, c)) carriers[static_cast<std::size_t>(c)] = Cx(pilotValue(s, c), 0);
+            if (isPilot(s, c, p.carriers)) carriers[static_cast<std::size_t>(c)] = Cx(pilotValue(s, c), 0);
             else {
                 const std::uint8_t b = static_cast<std::uint8_t>(hcoded[hAt % hcoded.size()] ^ hscr[hAt % hscr.size()]);
                 carriers[static_cast<std::size_t>(c)] = Cx(b ? -1 : 1, 0);
                 ++hAt;
             }
         }
+        clipFilter(fft, p, s, paprFor(1), carriers);
         emit(p.cpNormal);
     }
     std::size_t at = 0;
@@ -256,24 +317,39 @@ void emitBurst(const Header& h, const Level* lv, int dataSymbols, const std::vec
     for (int d = 0; d < dataSymbols; ++d) {
         const int s = p.headerSymbols + d;
         for (int c = 0; c < p.carriers; ++c) {
-            if (isPilot(s, c)) carriers[static_cast<std::size_t>(c)] = Cx(pilotValue(s, c), 0);
+            if (isPilot(s, c, p.carriers)) carriers[static_cast<std::size_t>(c)] = Cx(pilotValue(s, c), 0);
             else {
                 carriers[static_cast<std::size_t>(c)] = mapCell(&bits[at], lv->bps);
                 at += static_cast<std::size_t>(lv->bps);
             }
         }
+        clipFilter(fft, p, s, paprFor(lv->bps), carriers);
         emit(cp);
     }
+}
+
+// Real audio (its peak at amplitude) or complex baseband (peak |z| at amplitude).
+void toAudio(const std::vector<Cx>& sig, Audio& out, float amplitude) {
     double peak = 0;
-    for (std::size_t i = 0; i < sig.size(); ++i) peak = std::max(peak, std::fabs(sig[i]));
+    for (std::size_t i = 0; i < sig.size(); ++i) peak = std::max(peak, std::fabs(sig[i].real()));
     out.resize(sig.size());
-    for (std::size_t i = 0; i < sig.size(); ++i) out[i] = static_cast<float>(peak > 0 ? sig[i] / peak * amplitude : 0);
+    for (std::size_t i = 0; i < sig.size(); ++i) out[i] = static_cast<float>(peak > 0 ? sig[i].real() / peak * amplitude : 0);
+}
+
+void toIQ(const std::vector<Cx>& sig, IQ& out, float amplitude) {
+    double peak = 0;
+    for (std::size_t i = 0; i < sig.size(); ++i) peak = std::max(peak, std::abs(sig[i]));
+    out.resize(sig.size());
+    for (std::size_t i = 0; i < sig.size(); ++i) {
+        const Cx v = peak > 0 ? sig[i] / peak * static_cast<double>(amplitude) : Cx(0, 0);
+        out[i] = std::complex<float>(static_cast<float>(v.real()), static_cast<float>(v.imag()));
+    }
 }
 
 }  // namespace
 
-bool Modulator::burst(const Header& hIn, const std::vector<Codeword>& cws, Audio& out, std::string& error, float amplitude) const {
-    const Profile& p = hf2750();
+static bool buildBurst(const Profile& pr, const Header& hIn, const std::vector<Codeword>& cws, std::vector<Cx>& out, std::string& error) {
+    const Profile& p = pr;
     const Level* lv = levelByNumber(hIn.level);
     if (!lv) {
         error = "no such level";
@@ -320,11 +396,11 @@ bool Modulator::burst(const Header& hIn, const std::vector<Codeword>& cws, Audio
     for (std::size_t i = 0; i < L; ++i) bits[(i * step) % L] = i < coded.size() ? coded[i] : filler[i];
     const std::vector<std::uint8_t> scramble = bitSequence(kScrambleSeed, L);
     for (std::size_t i = 0; i < L; ++i) bits[i] ^= scramble[i];
-    emitBurst(h, lv, dataSymbols, bits, out, amplitude);
+    emitBurst(pr, h, lv, dataSymbols, bits, out);
     return true;
 }
 
-bool Modulator::shortBurst(const Header& hIn, const std::vector<std::uint8_t>& data, Audio& out, std::string& error, float amplitude) const {
+static bool buildShort(const Profile& pr, const Header& hIn, const std::vector<std::uint8_t>& data, std::vector<Cx>& out, std::string& error) {
     if (data.size() != static_cast<std::size_t>(kShortBytes)) {
         error = "a short burst carries " + std::to_string(kShortBytes) + " bytes";
         return false;
@@ -338,37 +414,65 @@ bool Modulator::shortBurst(const Header& hIn, const std::vector<std::uint8_t>& d
     const std::uint16_t c = crc16(&data[0], data.size());
     for (int k = 15; k >= 0; --k) b.push_back(static_cast<std::uint8_t>((c >> k) & 1));
     const std::vector<std::uint8_t> coded = convEncode(b);
-    const Profile& p = hf2750();
+    const Profile& p = pr;
     std::size_t L = 0;
     for (int s = p.headerSymbols; s < p.headerSymbols + kShortSymbols; ++s) L += static_cast<std::size_t>(dataCells(s, p));
     std::vector<std::uint8_t> bits(L);
     const std::vector<std::uint8_t> scr = bitSequence(kShortSeed, L);
     for (std::size_t i = 0; i < L; ++i) bits[i] = static_cast<std::uint8_t>(coded[i % coded.size()] ^ scr[i]);
-    emitBurst(h, levelByNumber(2), kShortSymbols, bits, out, amplitude);
+    emitBurst(pr, h, levelByNumber(2), kShortSymbols, bits, out);
     return true;
 }
 
-double Modulator::shortDuration() {
-    const Profile& p = hf2750();
+bool Modulator::burst(const Header& h, const std::vector<Codeword>& cws, Audio& out, std::string& error, float amplitude) const {
+    std::vector<Cx> sig;
+    if (!buildBurst(*p_, h, cws, sig, error)) return false;
+    toAudio(sig, out, amplitude);
+    return true;
+}
+
+bool Modulator::burstIQ(const Header& h, const std::vector<Codeword>& cws, IQ& out, std::string& error, float amplitude) const {
+    std::vector<Cx> sig;
+    if (!buildBurst(*p_, h, cws, sig, error)) return false;
+    toIQ(sig, out, amplitude);
+    return true;
+}
+
+bool Modulator::shortBurst(const Header& h, const std::vector<std::uint8_t>& data, Audio& out, std::string& error, float amplitude) const {
+    std::vector<Cx> sig;
+    if (!buildShort(*p_, h, data, sig, error)) return false;
+    toAudio(sig, out, amplitude);
+    return true;
+}
+
+bool Modulator::shortBurstIQ(const Header& h, const std::vector<std::uint8_t>& data, IQ& out, std::string& error, float amplitude) const {
+    std::vector<Cx> sig;
+    if (!buildShort(*p_, h, data, sig, error)) return false;
+    toIQ(sig, out, amplitude);
+    return true;
+}
+
+double Modulator::shortDuration(const Profile& p) {
     return static_cast<double>((2 + p.headerSymbols + kShortSymbols) * (p.cpNormal + p.fftSize)) / p.rate;
 }
 
 // ---- receive ------------------------------------------------------------------------------------
 
 struct Demodulator::Impl {
-    Impl() : fft(static_cast<std::size_t>(hf2750().fftSize)) {
-        const Profile& p = hf2750();
+    explicit Impl(const Profile& pr) : prof(pr), fft(static_cast<std::size_t>(pr.fftSize)) {
+        const Profile& p = prof;
         p1 = preamble1(p);
         p2 = preamble2(p);
         synth(fft, p2, p, p2time);
     }
+    const Profile& prof;
     Fft fft;
     std::vector<Cx> p1, p2, p2time;
 
     // The carriers of the symbol whose body starts at `body` in z (the window starts `backoff` samples early).
     void carriersAt(const std::vector<Cx>& z, long body, int backoff, std::vector<Cx>& out) const {
         const long start = body - backoff;
-        const Profile& p = hf2750();
+        const Profile& p = prof;
         std::vector<Cx> buf(static_cast<std::size_t>(p.fftSize), Cx(0, 0));
         for (int i = 0; i < p.fftSize; ++i) {
             const long k = start + i;
@@ -386,11 +490,12 @@ struct Demodulator::Impl {
     bool decodeAt(const std::vector<Cx>& zIn, long p2Body, double offset, Burst& b, long& end) const;
 };
 
-Demodulator::Demodulator() : impl_(new Impl()) {}
+Demodulator::Demodulator(const Profile& p) : impl_(new Impl(p)) {}
+const Profile& Demodulator::profile() const { return impl_->prof; }
 Demodulator::~Demodulator() {}
 
 bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double offset, Burst& out, long& end) const {
-    const Profile& p = hf2750();
+    const Profile& p = prof;
     const int N = p.fftSize, C = p.carriers, cpN = p.cpNormal;
     std::vector<Cx> y;
     // P2: the first channel estimate, and the noise from its scatter around a smoothed one
@@ -421,10 +526,10 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
         carriersAt(z, hStart + static_cast<long>(s) * (cpN + N) + cpN, boN, y);
         Cx turn(0, 0);
         for (int c = 0; c < C; ++c)
-            if (isPilot(s, c)) turn += y[static_cast<std::size_t>(c)] * std::conj(h2s[static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)));
+            if (isPilot(s, c, p.carriers)) turn += y[static_cast<std::size_t>(c)] * std::conj(h2s[static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)));
         const Cx rot = std::abs(turn) > 0 ? std::conj(turn) / std::abs(turn) : Cx(1, 0);
         for (int c = 0; c < C; ++c) {
-            if (isPilot(s, c)) continue;
+            if (isPilot(s, c, p.carriers)) continue;
             const Cx hc = h2s[static_cast<std::size_t>(c)];
             const double l = 4 * (y[static_cast<std::size_t>(c)] * rot * std::conj(hc)).real() / (noise + 1e-30);
             hl[hAt % hn] += hscr[hAt % hscr.size()] ? -l : l;
@@ -467,7 +572,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
     for (int s = 0; s < S; ++s) {
         Cx t(0, 0);
         for (int c = 0; c < C; ++c)
-            if (isPilot(s, c)) t += Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)) * std::conj(h2[static_cast<std::size_t>(c)]);
+            if (isPilot(s, c, p.carriers)) t += Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)) * std::conj(h2[static_cast<std::size_t>(c)]);
         cpe[static_cast<std::size_t>(s)] = std::abs(t) > 0 ? std::conj(t) / std::abs(t) : Cx(1, 0);
         for (int c = 0; c < C; ++c) Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] *= cpe[static_cast<std::size_t>(s)];
     }
@@ -480,7 +585,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
         std::vector<int> at;
         std::vector<Cx> val;
         for (int s = 0; s < S; ++s)
-            if (isPilot(s, c)) {
+            if (isPilot(s, c, p.carriers)) {
                 at.push_back(s);
                 val.push_back(Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)));
             }
@@ -548,7 +653,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
     double llrCell[8];
     for (int s = p.headerSymbols; s < S; ++s)
         for (int c = 0; c < C; ++c) {
-            if (isPilot(s, c)) continue;
+            if (isPilot(s, c, p.carriers)) continue;
             const Cx hc = H[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)];
             const double g = std::norm(hc) + 1e-30;
             const Cx eq = Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * std::conj(hc) / g;
@@ -609,11 +714,24 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
 }
 
 std::vector<Burst> Demodulator::receive(const Audio& x) const {
-    const Profile& p = hf2750();
+    const Profile& p = impl_->prof;
+    if (x.size() < static_cast<std::size_t>(4 * (p.fftSize + p.cpNormal))) return std::vector<Burst>();
+    return receiveBaseband(analyticOf(x, p.lowHz() - 50, p.highHz() + 50));
+}
+
+std::vector<Burst> Demodulator::receiveIQ(const IQ& x) const {
+    const Profile& p = impl_->prof;
+    std::vector<Cx> z(x.size());
+    for (std::size_t i = 0; i < x.size(); ++i) z[i] = Cx(x[i].real(), x[i].imag());
+    const double guard = static_cast<double>(p.rate) / p.fftSize;
+    return receiveBaseband(bandOf(z, p.rate, p.lowHz() - guard, p.highHz() + guard));
+}
+
+std::vector<Burst> Demodulator::receiveBaseband(const std::vector<Cx>& z0) const {
+    const Profile& p = impl_->prof;
     const int N = p.fftSize, Lh = N / 2, cpN = p.cpNormal;
     std::vector<Burst> found;
-    if (x.size() < static_cast<std::size_t>(4 * (N + cpN))) return found;
-    const std::vector<Cx> z0 = analyticOf(x);
+    if (z0.size() < static_cast<std::size_t>(4 * (N + cpN))) return found;
     // Schmidl-Cox over the whole stretch: P(d) and R(d) by running sums
     const long n = static_cast<long>(z0.size()) - 2 * Lh;
     std::vector<double> metric(static_cast<std::size_t>(std::max(0L, n)), 0);

@@ -111,7 +111,7 @@ int runTui(Settings& settings, const std::string& path) {
     Waterfall waterfall;
     waterfall.low = -100;
     waterfall.high = -30;
-    Panel wfBox("Received audio 0-3 kHz  (SpeedX: 200-2850 Hz)"), tlBox("Heard and sent, last 2 minutes"), logBox("Log");
+    Panel wfBox("Received audio 0-6 kHz  (the profile's band marked)"), tlBox("Heard and sent, last 2 minutes"), logBox("Log");
     Table stations;
     stations.title = "Stations";
     stations.addColumn("Station", 10);
@@ -140,6 +140,8 @@ int runTui(Settings& settings, const std::string& path) {
            fSlot = num(settings, "slot_time"), fAckGap = num(settings, "ack_gap"), fBurst = num(settings, "max_burst");
     int fPort = static_cast<int>(num(settings, "kiss_port")), fP = static_cast<int>(num(settings, "persistence"));
     bool fPty = yes(settings, "kiss_pty"), fFloor = yes(settings, "floor");
+    const std::string profNow = get(settings, "profile");
+    int fProfile = profNow == "fm-voice" ? 1 : profNow == "fm-data" ? 2 : 0;
     bool showSettings = false;
     Form form;
 
@@ -208,6 +210,7 @@ int runTui(Settings& settings, const std::string& path) {
     auto apply = [&]() {
         Settings n = settings;
         n["callsign"] = fCall;
+        n["profile"] = fProfile == 1 ? "fm-voice" : fProfile == 2 ? "fm-data" : "hf2750";
         n["input"] = fIn;
         n["output"] = fOut;
         n["ptt"] = fPtt;
@@ -233,6 +236,7 @@ int runTui(Settings& settings, const std::string& path) {
 
     form.section("Station")
         .text("Callsign", &fCall, "required to transmit")
+        .choice("Radio path", {"HF (SSB): hf2750", "FM microphone and speaker: fm-voice", "FM 9600 data port: fm-data"}, &fProfile)
         .section("Path to the air")
         .text("Audio in", &fIn, "default (speedx devices)")
         .text("Audio out", &fOut, "default")
@@ -299,10 +303,10 @@ int runTui(Settings& settings, const std::string& path) {
     if (!startError.empty()) app.notify("not started: " + startError + "  (s: Settings)", 10, Tone::Bad);
     else if (!kissInfo.empty()) log.appendLine(kissInfo);
 
-    // the waterfall: 1024-point frames of the received audio, 0-3 kHz (64 bins)
+    // the waterfall: 1024-point frames of the received audio, 0-6 kHz (128 bins)
     speedx::Fft fft(1024);
     std::vector<std::complex<double> > buf(1024);
-    std::vector<float> row(64), audio;
+    std::vector<float> row(128), audio;
     int frame = 0;
     static const char* kinds[] = {"data", "ACK", "bcast", "ctrl"};
 
@@ -354,13 +358,15 @@ int runTui(Settings& settings, const std::string& path) {
                 buf[static_cast<std::size_t>(i)] = std::complex<double>(x * (0.5 - 0.5 * std::cos(2 * 3.14159265358979 * i / 1023)), 0);
             }
             fft.transform(buf);
-            for (int k = 0; k < 64; ++k) row[static_cast<std::size_t>(k)] = static_cast<float>(10 * std::log10(std::norm(buf[static_cast<std::size_t>(k)]) / 1024.0 + 1e-12));
+            for (int k = 0; k < 128; ++k) row[static_cast<std::size_t>(k)] = static_cast<float>(10 * std::log10(std::norm(buf[static_cast<std::size_t>(k)]) / 1024.0 + 1e-12));
             waterfall.addRow(row);
             const double db = 10 * std::log10(pw / 1024 + 1e-12);
             level.set(0, db, fmt("%.0f dBFS", db));
         }
         waterfall.markers.clear();
-        Plot::Marker lo = {200.0 / 3000, app.theme().dim, ""}, hi = {2850.0 / 3000, app.theme().dim, ""};
+        const speedx::Profile* pr = speedx::profileNamed(get(settings, "profile"));
+        if (!pr) pr = &speedx::hf2750();
+        Plot::Marker lo = {pr->lowHz() / 6000, app.theme().dim, ""}, hi = {pr->highHz() / 6000, app.theme().dim, ""};
         waterfall.markers.push_back(lo);
         waterfall.markers.push_back(hi);
 

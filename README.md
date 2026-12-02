@@ -9,6 +9,10 @@ licence; the protocol specification is CC BY 4.0, so anyone may implement it.
   13 kbps), and 5 floor levels (BPSK/QPSK with repetition, a long coherent preamble,
   decision-directed channel estimation) from 745 bps down to 33 bps at −15 dB.
   Incremental redundancy: a codeword that fails is completed with new parity.
+  Other profiles: **FM-Voice** (an FM radio's microphone and speaker, up to 8.6-12 kbps)
+  and **FM-Data** (its 9600 data port, up to 28 kbps), and **SDR-25/50/100**
+  (complex baseband for an SDR, up to 114 / 226 / 385 kbps) — measured in
+  [docs/RESULTS.md](docs/RESULTS.md).
 * **Link layer** — reliable, in-order datagrams between stations; many stations on one
   channel (carrier sense, reservations, p-persistence, the turn passing after an ACK);
   the rate follows the SNR the other station reports.
@@ -87,7 +91,9 @@ ACK gap, and serves KISS on TCP (`kiss_port`, default 8001 on 127.0.0.1) and, wi
 status line every 10 s shows the stations, their rate and SNR. Settings live in
 `~/.config/speedx/speedx.ini` (`speedx config` prints them, `--save` writes them,
 `speedx help` lists them); nothing is sent without a callsign. `--for SECONDS` stops it
-after a while. PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
+after a while. `--profile` picks the radio path: `hf2750` (SSB, the default), `fm-voice`
+(an FM radio's microphone and speaker) or `fm-data` (its 9600 data port); both stations
+must use the same one. PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
 invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BAUD]`.
 
 ## Libraries
@@ -103,7 +109,9 @@ invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BA
 
 ## Tools
 
-* `speedx-curve PROFILE "LEVEL|F0..F4,..." "SNR,..." BURSTS [SEED]` — throughput against SNR.
+* `speedx-curve PROFILE "LEVEL|F0..F4,..." "SNR,..." BURSTS [SEED]` — throughput against SNR;
+  PROFILE is an HF channel (`awgn`, `mid-moderate`, …), `fm-voice`, `fm-data`, or
+  `sdr-25` / `sdr-50` / `sdr-100` (optionally `:CHANNEL`).
 * `link-curve PROFILE "SNR,..." BYTES "SEED,..." [STEP]` — whole transfers between two
   stations over real SpeedX audio, incremental redundancy off, on, and on with faster
   increments.
