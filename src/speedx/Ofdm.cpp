@@ -157,36 +157,54 @@ bool parseHeader(const std::vector<std::uint8_t>& b, Header& h) {
 // ---- profile and levels ---------------------------------------------------------------------
 
 const Profile& hf2750() {
-    static const Profile p = {48000, 960, 4, 54, 240, 120, 6, "hf2750", false};
+    static const Profile p = {48000, 960, 4, 54, 240, 120, 6, 11, "hf2750", false};
     return p;
 }
 
 const Profile& fmVoice() {
-    static const Profile p = {48000, 640, 6, 32, 48, 48, 6, "fm-voice", false};
+    static const Profile p = {48000, 640, 6, 32, 48, 48, 6, 11, "fm-voice", false};
     return p;
 }
 
 const Profile& fmData() {
-    static const Profile p = {48000, 480, 3, 55, 48, 48, 6, "fm-data", false};
+    static const Profile p = {48000, 480, 3, 55, 48, 48, 6, 11, "fm-data", false};
     return p;
 }
 
 const Profile& sdr25() {
-    static const Profile p = {96000, 240, 5, 62, 48, 48, 6, "sdr-25", true};
+    static const Profile p = {96000, 240, 5, 62, 48, 48, 6, 11, "sdr-25", true};
     return p;
 }
 
 const Profile& sdr50() {
-    static const Profile p = {144000, 288, 6, 100, 72, 72, 6, "sdr-50", true};
+    static const Profile p = {144000, 288, 6, 100, 72, 72, 6, 11, "sdr-50", true};
     return p;
 }
 
 const Profile& sdr100() {
-    static const Profile p = {252000, 252, 5, 100, 126, 126, 6, "sdr-100", true};
+    static const Profile p = {252000, 252, 5, 100, 126, 126, 6, 11, "sdr-100", true};
+    return p;
+}
+
+const Profile& hf2300() {
+    static const Profile p = {48000, 960, 7, 46, 240, 120, 6, 11, "hf2300", false};
+    return p;
+}
+
+const Profile& hf500() {
+    static const Profile p = {48000, 960, 25, 10, 240, 120, 36, 66, "hf500", false};
+    return p;
+}
+
+const Profile& hfRobust() {
+    static const Profile p = {48000, 1920, 12, 96, 384, 384, 6, 11, "hf-robust", false};
     return p;
 }
 
 const Profile* profileNamed(const std::string& name) {
+    if (name == "hf2300" || name == "hf-2300") return &hf2300();
+    if (name == "hf500" || name == "hf-500") return &hf500();
+    if (name == "hf-robust" || name == "robust" || name == "hfrobust") return &hfRobust();
     if (name == "sdr-25" || name == "sdr25") return &sdr25();
     if (name == "sdr-50" || name == "sdr50") return &sdr50();
     if (name == "sdr-100" || name == "sdr100") return &sdr100();
@@ -253,7 +271,6 @@ double Modulator::netRate(const Level& l, int codewords, const Profile& p) { ret
 namespace {
 
 const std::uint32_t kShortSeed = 0x5A0C86u;  // (ours) the short burst's payload scrambling
-const int kShortSymbols = 11;
 const int kShortCoded = 2 * (kShortBytes * 8 + 16 + 6);  // 236
 
 // The burst from its header and its data symbols' bits (L = the cells' bits, already scrambled).
@@ -416,11 +433,11 @@ static bool buildShort(const Profile& pr, const Header& hIn, const std::vector<s
     const std::vector<std::uint8_t> coded = convEncode(b);
     const Profile& p = pr;
     std::size_t L = 0;
-    for (int s = p.headerSymbols; s < p.headerSymbols + kShortSymbols; ++s) L += static_cast<std::size_t>(dataCells(s, p));
+    for (int s = p.headerSymbols; s < p.headerSymbols + p.shortSymbols; ++s) L += static_cast<std::size_t>(dataCells(s, p));
     std::vector<std::uint8_t> bits(L);
     const std::vector<std::uint8_t> scr = bitSequence(kShortSeed, L);
     for (std::size_t i = 0; i < L; ++i) bits[i] = static_cast<std::uint8_t>(coded[i % coded.size()] ^ scr[i]);
-    emitBurst(pr, h, levelByNumber(2), kShortSymbols, bits, out);
+    emitBurst(pr, h, levelByNumber(2), p.shortSymbols, bits, out);
     return true;
 }
 
@@ -453,7 +470,7 @@ bool Modulator::shortBurstIQ(const Header& h, const std::vector<std::uint8_t>& d
 }
 
 double Modulator::shortDuration(const Profile& p) {
-    return static_cast<double>((2 + p.headerSymbols + kShortSymbols) * (p.cpNormal + p.fftSize)) / p.rate;
+    return static_cast<double>((2 + p.headerSymbols + p.shortSymbols) * (p.cpNormal + p.fftSize)) / p.rate;
 }
 
 // ---- receive ------------------------------------------------------------------------------------
@@ -554,7 +571,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
     std::size_t have = 0;
     int D = 0;
     if (isShort)
-        for (int s = p.headerSymbols; D < kShortSymbols; ++s, ++D) have += static_cast<std::size_t>(dataCells(s, p));
+        for (int s = p.headerSymbols; D < p.shortSymbols; ++s, ++D) have += static_cast<std::size_t>(dataCells(s, p));
     else
         for (int s = p.headerSymbols; have < cells; ++s, ++D) have += static_cast<std::size_t>(dataCells(s, p));
     const int cp = lv.shortCp ? p.cpShort : cpN;
@@ -818,7 +835,8 @@ std::vector<Burst> Demodulator::receiveBaseband(const std::vector<Cx>& z0) const
         }
         Burst b;
         b.when = static_cast<double>(p2 - N - 2 * cpN) / p.rate;
-        if (!found.empty() && std::fabs(found.back().when - b.when) < 0.05) {  // (the same burst found again)
+        const bool again = !found.empty() && std::fabs(found.back().when - b.when) < 0.05;  // (the same burst found again)
+        if (again && found.back().headerOk) {
             d = best + 1;
             continue;
         }
@@ -826,7 +844,14 @@ std::vector<Burst> Demodulator::receiveBaseband(const std::vector<Cx>& z0) const
         for (std::size_t i = 0; i < z.size(); ++i) z[i] = z0[i] * std::polar(1.0, -2 * kPi * offset * static_cast<double>(i) / p.rate);
         long end = 0;
         impl_->decodeAt(z, p2, offset, b, end);
-        found.push_back(b);
+        // A narrow profile's single P2 symbol (few carriers) is passed by chance now and then: there only a
+        // header whose CRC holds makes a burst.  A burst found again replaces one whose header failed.
+        const bool keep = b.headerOk || p.carriers >= 24;
+        if (again) {
+            if (b.headerOk) found.back() = b;
+        } else if (keep) {
+            found.push_back(b);
+        }
         d = std::max(best + N, b.headerOk ? end : best + N);
     }
     return found;

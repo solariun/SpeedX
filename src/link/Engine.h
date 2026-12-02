@@ -62,7 +62,12 @@
 //
 //  Header flags (speedx::Header::flags, 4 bits): bits 0-1 the kind (0
 //  data, 1 ACK, 2 broadcast, 3 control); bit 2 speedx::kIncrement; bit 3
-//  reserved (0).
+//  kMore (data: more follows).
+//
+//  Hidden stations: a station that hears an ACK not meant for it keeps off
+//  the channel for the hold the ACK carries (the sender's next burst and its
+//  ACK, when the sender said more follows) - so a station that cannot hear
+//  the sender, only the receiver, does not talk over the sender's next burst.
 // ============================================================================
 #ifndef SPEEDX_LINK_ENGINE_H
 #define SPEEDX_LINK_ENGINE_H
@@ -119,10 +124,11 @@ struct Rx {
 struct Stats {
     Stats()
         : bursts(0), acksSent(0), acksHeard(0), timeouts(0), slotsSent(0), slotsResent(0), datagramsSent(0), datagramsIn(0), broadcastsIn(0),
-          linkFailures(0), increments(0), incrementsDecoded(0), calls(0), accepts(0), resets(0), airSeconds(0) {}
+          linkFailures(0), increments(0), incrementsDecoded(0), calls(0), accepts(0), resets(0), authRejected(0), idleClosed(0), airSeconds(0) {}
     unsigned bursts, acksSent, acksHeard, timeouts, slotsSent, slotsResent, datagramsSent, datagramsIn, broadcastsIn, linkFailures;
     unsigned increments, incrementsDecoded;  // codewords sent as increments; increments that completed a codeword here
     unsigned calls, accepts, resets;         // CALLs sent, CALLs accepted here, sessions started afresh
+    unsigned authRejected, idleClosed;       // control messages without the right tag; sessions closed idle
     double airSeconds;
 };
 
@@ -139,7 +145,7 @@ public:
     struct Config {
         Config()
             : slotTime(0.1), persistence(128), ackGap(0.3), ackGrace(0.6), maxBurst(4.0), maxBurstAlone(8.0), window(64), maxRetries(20), broadcastRung(4),
-              startRung(4), harq(true), harqStep(2), maxCalls(8), seed(1), profile(&speedx::hf2750()) {}
+              startRung(4), harq(true), harqStep(2), maxCalls(8), seed(1), profile(&speedx::hf2750()), idleTimeout(0), callJitter(1.0), ackReservation(true) {}
         std::string callsign;   // required
         double slotTime;        // s (KISS SLOTTIME)
         int persistence;        // 0..255 (KISS P): p = (P + 1) / 256
@@ -156,6 +162,14 @@ public:
         int maxCalls;           // CALLs without an answer before the peer's queue is dropped
         unsigned seed;
         const speedx::Profile* profile;  // the radio path: HF-2750, FM voice or FM data (its ladder, its bursts)
+        // Signed sessions (Auth.h): with a key, CALL / ACCEPT / RESET / BYE carry a tag and those without
+        // the right one are ignored (Stats::authRejected).  Empty: off.
+        std::string authKey;
+        // The UTC minute for the tags (default: the system clock; tests set their own).
+        std::function<long long()> utcMinute;
+        double idleTimeout;     // s with nothing sent or heard before a session is closed (BYE); 0: never
+        double callJitter;      // s: a session's first CALL waits a random 0..this (two stations starting at once)
+        bool ackReservation;    // ACKs carry a hold for the sender's next burst, and others honour it (hidden stations)
     };
     typedef std::function<void(unsigned from, const std::vector<std::uint8_t>& datagram, bool broadcast)> Deliver;
 
@@ -205,7 +219,7 @@ private:
     struct Peer {
         Peer()
             : hash(0), headOffset(0), nextSlot(0), reported(0), heardSnr(0), haveReported(false), haveHeard(false), state(0), session(0), bye(false),
-              margin(3), retries(0),
+              margin(3), retries(0), lastActive(-1), callSession(0), callNotBefore(0),
               expect(0), inDatagram(false), want(0) {}
         unsigned hash;
         // sending
@@ -222,6 +236,9 @@ private:
         std::deque<std::pair<std::uint32_t, std::vector<std::uint8_t> > > sent;  // datagrams in slots (last slot), not yet known delivered
         double margin;
         int retries;
+        double lastActive;       // the last data or control sent or heard (idle timeout); -1: not yet
+        unsigned callSession;    // the session its first-CALL delay was drawn for
+        double callNotBefore;    // ... and when that CALL may go
         std::vector<Group> lastGroups;  // the last data burst's codewords
         std::vector<Group> irPending;   // those its ACK reported missing: the next burst completes them
         // receiving
@@ -259,6 +276,8 @@ private:
     void deliverSlots(Peer& p);
     std::vector<std::uint8_t> nextSlotBytes(Peer& p);
     void timeout(double now);
+    long long minuteNow() const;
+    void sign(std::vector<std::uint8_t>& d, unsigned destination) const;
     void reserve(double until) {
         if (until > nav_) nav_ = until;
     }
@@ -287,7 +306,12 @@ private:
 
 // The ACK's 12 bytes: next expected slot & 0xFF, 64-bit bitmap of the slots after it (bit i: slot
 // expect + 1 + i, byte 1 bit 7 first), the SNR heard ((dB + 20) x 4, 0..255), 3 reserved.
-std::vector<std::uint8_t> encodeAck(std::uint32_t expect, std::uint64_t bitmap, double snrDb);
+// holdSeconds (byte 10, 0.1 s steps, up to 25.5 s): how long others should keep off after the ACK - the
+// sender's next burst and its ACK, when its last burst said more follows (kMore); 0 otherwise.
+std::vector<std::uint8_t> encodeAck(std::uint32_t expect, std::uint64_t bitmap, double snrDb, double holdSeconds = 0);
+double ackHold(const std::vector<std::uint8_t>& d);
+// Header flag bit 3 on a data burst: the sender has more queued for this peer after it.
+const unsigned kMore = 8;
 bool decodeAck(const std::vector<std::uint8_t>& d, std::uint8_t& expectLow, std::uint64_t& bitmap, double& snrDb);
 
 }  // namespace sxlink

@@ -53,6 +53,7 @@ struct Profile {
     int cpNormal;    // 240 samples (5 ms)
     int cpShort;     // 120 (2.5 ms)
     int headerSymbols;  // 6
+    int shortSymbols;   // 11: a short burst's data symbols
     const char* name;
     bool iq;         // complex baseband for an SDR (else real audio for a transceiver)
     double lowHz() const { return static_cast<double>(firstBin) * rate / fftSize; }
@@ -73,6 +74,14 @@ const Profile& fmData();
 const Profile& sdr25();
 const Profile& sdr50();
 const Profile& sdr100();
+// HF through narrower SSB filters: 46 carriers 50 Hz apart, 350-2650 Hz, 5 ms prefix.
+const Profile& hf2300();
+// HF in 500 Hz (crowded bands, CW filters): 10 carriers 50 Hz apart, 1250-1750 Hz, 5 ms
+// prefix; a longer header (36 symbols) and short burst (66) for the same repetition.
+const Profile& hf500();
+// HF, robust (NVIS, disturbed, high latitude): 96 carriers 25 Hz apart, 300-2700 Hz,
+// an 8 ms prefix (no short prefix): 7 ms of delay spread tolerated.
+const Profile& hfRobust();
 // By name ("hf2750", "fm-voice", "fm-data", "sdr-25", "sdr-50", "sdr-100"); null if none.
 const Profile* profileNamed(const std::string& name);
 

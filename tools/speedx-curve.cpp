@@ -18,6 +18,8 @@
 //  fm-data: an FM link (the simulator's FM path) with that SpeedX profile;
 //  the SNR is then the FM receiver's audio SNR in the path's band;
 //  SPEEDX_FM_LIMIT=dB sets the radio's limiter headroom (default 6 voice, 9 data);
+//  or hf2300 / hf500 / hf-robust[:CHANNEL] (SpeedX's other HF profiles, each
+//  through an SSB filter fitting it: 300-2700, 1200-1800, 100-2950 Hz);
 //  or sdr-25 / sdr-50 / sdr-100[:CHANNEL]: complex baseband through the
 //  channel (default awgn), the SNR in the profile's band, offset +-50 Hz,
 //  bursts of about 0.5 s.
@@ -70,9 +72,27 @@ int main(int argc, char** argv) {
             return 2;
         }
     }
+    // hf2300 / hf500 / hf-robust[:CHANNEL]: SpeedX's other HF profiles, through an SSB filter fitting each
+    const speedx::Profile* hf = 0;
+    {
+        const std::size_t colon = chan.find(':');
+        const std::string head = chan.substr(0, colon);
+        if (head == "hf2300" || head == "hf500" || head == "hf-robust" || head == "hf2750") {
+            hf = speedx::profileNamed(head);
+            const std::string ch = colon == std::string::npos ? "awgn" : chan.substr(colon + 1);
+            if (!sim::profileByName(ch, profile)) {
+                std::fprintf(stderr, "unknown channel %s\n", ch.c_str());
+                return 2;
+            }
+            chan = head;
+        }
+    }
     const int fmPath = chan == "fm-voice" ? 1 : chan == "fm-data" ? 2 : 0;
-    const speedx::Profile& sp = sdr ? *sdr : fmPath == 1 ? speedx::fmVoice() : fmPath == 2 ? speedx::fmData() : speedx::hf2750();
-    if (!sdr && !fmPath && !sim::profileByName(argv[1], profile)) {
+    const speedx::Profile& sp = sdr ? *sdr : hf ? *hf : fmPath == 1 ? speedx::fmVoice() : fmPath == 2 ? speedx::fmData() : speedx::hf2750();
+    // the receive filter: the profile's band with a margin (the usual 100-2950 Hz for hf2750)
+    const double rxLo = &sp == &speedx::hf2300() ? 300 : &sp == &speedx::hf500() ? 1200 : 100;
+    const double rxHi = &sp == &speedx::hf2300() ? 2700 : &sp == &speedx::hf500() ? 1800 : 2950;
+    if (!sdr && !hf && !fmPath && !sim::profileByName(argv[1], profile)) {
         std::fprintf(stderr, "unknown profile %s\n", argv[1]);
         return 2;
     }
@@ -85,7 +105,8 @@ int main(int argc, char** argv) {
         std::printf("# profile %s, %d bursts a point (about 0.5 s each), complex baseband, SNR in %.0f-%.0f Hz\n# level snr_db delivered sent share net_bps\n", argv[1],
                     bursts, sp.lowHz(), sp.highHz());
     else
-        std::printf("# profile %s, %d bursts a point (about 3 s each), receive filter 100-2950 Hz\n# level snr_db delivered sent share net_bps\n", argv[1], bursts);
+        std::printf("# profile %s, %d bursts a point (about 3 s each), receive filter %.0f-%.0f Hz\n# level snr_db delivered sent share net_bps\n", argv[1], bursts,
+                    rxLo, rxHi);
     speedx::FloorModulator fmod;
     speedx::FloorDemodulator fdemod;
     for (std::size_t li = 0; li < lv.size(); ++li) {
@@ -185,8 +206,8 @@ int main(int argc, char** argv) {
                 sim::ChannelConfig c;
                 c.profile = profile;
                 c.snrDb = snr;
-                c.ssbLowHz = fmPath ? 0 : 100;
-                c.ssbHighHz = fmPath ? 0 : 2950;
+                c.ssbLowHz = fmPath ? 0 : rxLo;
+                c.ssbHighHz = fmPath ? 0 : rxHi;
                 c.fmPath = fmPath;
                 if (std::getenv("SPEEDX_FM_LIMIT")) c.clipPapr = std::atof(std::getenv("SPEEDX_FM_LIMIT"));  // (the radio's limiter headroom, dB)
                 c.offsetHz = std::uniform_real_distribution<double>(-5, 5)(rng);

@@ -27,7 +27,7 @@ namespace {
 
 const Key kKeys[] = {
     {"callsign", "", "your callsign (required to transmit)"},
-    {"profile", "hf2750", "the radio path: hf2750 (SSB, HF), fm-voice (an FM radio's microphone and speaker), fm-data (its 9600 data port), sdr-25 / sdr-50 / sdr-100 (a HackRF, 25 / 50 / 100 kHz wide)"},
+    {"profile", "hf2750", "the radio path: hf2750 (SSB, HF), hf2300 (narrower SSB filters), hf500 (500 Hz), hf-robust (NVIS, disturbed paths), fm-voice (an FM radio's microphone and speaker), fm-data (its 9600 data port), sdr-25 / sdr-50 / sdr-100 (a HackRF, 25 / 50 / 100 kHz wide)"},
     {"radio", "sound", "sound (a transceiver's sound card) | hackrf (a HackRF One: hf2750 as upper sideband, or an sdr-* profile)"},
     {"frequency", "0", "HackRF: the dial in Hz (hf2750: the USB dial; sdr-*: the signal runs from here + 2/3/5 kHz up)"},
     {"hackrf_serial", "", "HackRF: the end of the board's serial number (empty: the first)"},
@@ -52,6 +52,9 @@ const Key kKeys[] = {
     {"ack_gap", "0.5", "seconds from a burst's end to its ACK"},
     {"max_burst", "4", "seconds of data a burst"},
     {"floor", "yes", "use and listen for the floor levels (yes/no)"},
+    {"auth_key", "", "a key shared with the stations you accept sessions from: CALL, ACCEPT, RESET and BYE are signed (HMAC-SHA-256 tag; not encrypted) and unsigned ones ignored; needs the computer's clock within 2 minutes of UTC (empty: off)"},
+    {"idle_timeout", "600", "seconds with nothing sent or heard before a session is closed (0: never)"},
+    {"call_jitter", "1", "seconds: a session's first CALL waits a random 0..this"},
     {"status_seconds", "10", "a status line every this many seconds (0: none)"},
 };
 
@@ -151,13 +154,13 @@ std::unique_ptr<sxlive::Station> openStation(const Settings& s, std::string& err
     ls.maxTxSeconds = num(s, "max_tx_seconds");
     const speedx::Profile* prof = speedx::profileNamed(get(s, "profile"));
     if (!prof) {
-        error = "profile \"" + get(s, "profile") + "\": hf2750, fm-voice, fm-data, sdr-25, sdr-50 or sdr-100";
+        error = "profile \"" + get(s, "profile") + "\": hf2750, hf2300, hf500, hf-robust, fm-voice, fm-data, sdr-25, sdr-50 or sdr-100";
         return std::unique_ptr<sxlive::Station>();
     }
     ls.kind = get(s, "radio");
     if (ls.kind == "hackrf") {
-        if (prof != &speedx::hf2750() && !prof->iq) {
-            error = "a HackRF carries hf2750 (as upper sideband) or an sdr-* profile; fm-voice and fm-data need an FM radio's sound card";
+        if ((prof == &speedx::fmVoice() || prof == &speedx::fmData())) {
+            error = "a HackRF carries the HF profiles (as upper sideband) or an sdr-* profile; fm-voice and fm-data need an FM radio's sound card";
             return std::unique_ptr<sxlive::Station>();
         }
         ls.dialHz = num(s, "frequency");
@@ -184,6 +187,9 @@ std::unique_ptr<sxlive::Station> openStation(const Settings& s, std::string& err
     c.link.slotTime = num(s, "slot_time");
     c.link.ackGap = num(s, "ack_gap");
     c.link.maxBurst = num(s, "max_burst");
+    c.link.authKey = get(s, "auth_key");
+    c.link.idleTimeout = num(s, "idle_timeout");
+    c.link.callJitter = num(s, "call_jitter");
     c.receiver.floor = yes(s, "floor");
     if (!c.receiver.floor && prof == &speedx::hf2750()) c.link.startRung = 5;  // (without the floor levels: start at the first OFDM one)
     return std::unique_ptr<sxlive::Station>(new sxlive::Station(std::move(link), c));

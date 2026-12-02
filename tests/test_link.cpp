@@ -32,12 +32,15 @@
 //      station restarting (no stall at old slot numbers); BYE.
 // ============================================================================
 #include <cmath>
+#include <cstdlib>
+#include <functional>
 #include <cstdio>
 #include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
+#include "link/Auth.h"
 #include "link/Engine.h"
 #include "speedx/Floor.h"
 
@@ -73,11 +76,13 @@ struct Air {
     double now;
     int collisions;
 
-    explicit Air(int n, double s, unsigned seed = 1) : st(static_cast<std::size_t>(n)), snr(static_cast<std::size_t>(n), std::vector<double>(static_cast<std::size_t>(n), s)), rng(seed), now(0), collisions(0) {
+    explicit Air(int n, double s, unsigned seed = 1, std::function<void(int, sxlink::Engine::Config&)> tweak = std::function<void(int, sxlink::Engine::Config&)>())
+        : st(static_cast<std::size_t>(n)), snr(static_cast<std::size_t>(n), std::vector<double>(static_cast<std::size_t>(n), s)), rng(seed), now(0), collisions(0) {
         for (int i = 0; i < n; ++i) {
             sxlink::Engine::Config c;
             c.callsign = "N" + std::to_string(i) + "CALL";
             c.seed = seed * 31 + static_cast<unsigned>(i);
+            if (tweak) tweak(i, c);
             st[static_cast<std::size_t>(i)].engine.reset(new sxlink::Engine(c));
             st[static_cast<std::size_t>(i)].txEnd = -1;
             Station* me = &st[static_cast<std::size_t>(i)];
@@ -148,7 +153,7 @@ struct Air {
     }
 
     // Run until every engine is idle (or `limit` seconds).
-    void run(double limit) {
+    void run(double limit, bool untilIdle = true) {
         const double dt = 0.01;
         const double stop = now + limit;
         while (now < stop) {
@@ -180,7 +185,7 @@ struct Air {
             }
             bool pending = false;
             for (std::size_t k = 0; k < air.size(); ++k) pending = pending || !air[k].done;
-            if (allIdle && !pending) break;
+            if (untilIdle && allIdle && !pending) break;
             now += dt;
         }
     }
@@ -301,6 +306,30 @@ int main() {
         std::snprintf(det, sizeof det, "%.0f s, %d collisions, %u timeouts, %u link failures", a.now, a.collisions, timeouts, fails);
         check(all && fails == 0, "four stations on one channel, each sending 8 kB to the next at once: all arrive, whole and in order", det);
     }
+    // ---- hidden stations: A and C both send to B and cannot hear each other (five seeds, summed)
+    {
+        double t[2] = {0, 0};
+        int coll[2] = {0, 0};
+        bool all = true;
+        for (unsigned sd = 33; sd < 38; ++sd)
+            for (int on = 0; on < 2; ++on) {
+                Air a(3, 15, sd, [on](int, sxlink::Engine::Config& c) { c.ackReservation = on != 0; });
+                a.snr[0][2] = a.snr[2][0] = -30;
+                std::mt19937 rng(sd);
+                const std::vector<std::vector<std::uint8_t> > da = datagrams(12000, 200, rng, 1), dc = datagrams(12000, 200, rng, 3);
+                std::string err;
+                for (std::size_t k = 0; k < da.size(); ++k) a.e(0).send("N1CALL", da[k], err);
+                for (std::size_t k = 0; k < dc.size(); ++k) a.e(2).send("N1CALL", dc[k], err);
+                a.run(3600);
+                all = all && sameInOrder(a.st[1].got, a.e(0).address(), da) && sameInOrder(a.st[1].got, a.e(2).address(), dc);
+                t[on] += a.now;
+                coll[on] += a.collisions;
+            }
+        char det[160];
+        std::snprintf(det, sizeof det, "5 runs: with the holds %.0f s, %d collisions; without %.0f s, %d collisions", t[1], coll[1], t[0], coll[0]);
+        check(all && coll[1] < coll[0] && t[1] < t[0],
+              "hidden stations (A and C each send 12 kB to B, neither hears the other): the ACCEPT's and ACK's holds cut collisions and time, all delivered", det);
+    }
     // ---- deep in the noise
     {
         Air a(2, -9, 7);
@@ -389,6 +418,61 @@ int main() {
         a.e(0).disconnect("N1CALL");
         a.run(600);
         check(!a.e(0).connected("N1CALL") && !a.e(1).connected("N0CALL") && a.e(0).idle() && a.e(1).idle(), "BYE: the session is closed on both sides");
+    }
+    // ---- signed sessions (Auth.h), the idle timeout
+    {
+        auto hex = [](const std::vector<std::uint8_t>& v) {
+            std::string h;
+            char b[3];
+            for (std::size_t i = 0; i < v.size(); ++i) std::snprintf(b, sizeof b, "%02x", v[i]), h += b;
+            return h;
+        };
+        const std::string abc = "abc", tc2 = "what do ya want for nothing?";
+        const std::string long1(1000, 'a');
+        check(hex(sxlink::sha256(reinterpret_cast<const std::uint8_t*>(abc.data()), abc.size())) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" &&
+                  hex(sxlink::sha256(0, 0)) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" &&
+                  hex(sxlink::sha256(reinterpret_cast<const std::uint8_t*>(long1.data()), long1.size())) == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3",
+              "SHA-256: FIPS 180-4 vectors (\"\", \"abc\", 1000 x \"a\")");
+        check(hex(sxlink::hmacSha256("Jefe", reinterpret_cast<const std::uint8_t*>(tc2.data()), tc2.size())) ==
+                  "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+              "HMAC-SHA-256: RFC 4231 test case 2");
+        sxlink::Control c;
+        c.type = sxlink::kCall;
+        c.session = 77;
+        c.callsign = "N0CALL";
+        std::vector<std::uint8_t> m = sxlink::encodeControl(c);
+        sxlink::signControl(m, "key", 0x123, 0x456, 29000000);
+        check(sxlink::controlSigned(m, "key", 0x123, 0x456, 29000002) && !sxlink::controlSigned(m, "key", 0x123, 0x456, 29000003) &&
+                  !sxlink::controlSigned(m, "kez", 0x123, 0x456, 29000000) && !sxlink::controlSigned(m, "key", 0x123, 0x457, 29000000),
+              "control tag: accepted 2 minutes off, not 3; not with another key or for another station");
+    }
+    {
+        auto keyed = [](const char* k0, const char* k1) {
+            return [k0, k1](int i, sxlink::Engine::Config& c) {
+                c.authKey = i ? k1 : k0;
+                c.utcMinute = []() { return 29000000LL; };
+            };
+        };
+        Air a(2, 15, 21, keyed("club secret", "club secret"));
+        std::string err;
+        a.e(0).send("N1CALL", std::vector<std::uint8_t>(400, 5), err);
+        a.run(600);
+        check(a.st[1].got.size() == 1 && a.e(0).connected("N1CALL") && a.e(1).stats().authRejected == 0,
+              "signed session: the same key on both sides, CALL / ACCEPT signed and accepted, data delivered");
+        Air b(2, 15, 22, keyed("club secret", "another key"));
+        b.e(0).send("N1CALL", std::vector<std::uint8_t>(400, 5), err);
+        b.run(300);
+        check(b.st[1].got.empty() && !b.e(0).connected("N1CALL") && !b.e(1).connected("N0CALL") && b.e(1).stats().authRejected > 0,
+              "signed session: another key, every CALL refused, nothing delivered",
+              std::to_string(b.e(1).stats().authRejected) + " refused");
+        Air d(2, 15, 23, [](int, sxlink::Engine::Config& c) { c.idleTimeout = 30; });
+        d.e(0).send("N1CALL", std::vector<std::uint8_t>(400, 6), err);
+        d.run(600);
+        const bool was = d.e(0).connected("N1CALL") && d.st[1].got.size() == 1;
+        const double t0 = d.now;
+        d.run(120, false);
+        check(was && !d.e(0).connected("N1CALL") && !d.e(1).connected("N0CALL") && d.e(0).stats().idleClosed + d.e(1).stats().idleClosed >= 1,
+              "idle timeout 30 s: the session closed (BYE) once nothing moved", std::to_string(static_cast<int>(d.now - t0)) + " s later");
     }
     {  // the receiving station restarts in the middle of a transfer
         Air a(2, 12, 13);

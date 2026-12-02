@@ -211,7 +211,8 @@ implementation needs to talk to this one.
 
 **Burst kinds.** The PHY header's 4 flag bits: bits 0-1 the kind — 0 data (answered by
 an ACK), 1 ACK, 2 broadcast, 3 control (a short burst: CALL, ACCEPT, RESET, BYE) —
-bit 2 `kIncrement` (below), bit 3 reserved, 0. Source and destination are the
+bit 2 `kIncrement` (below), bit 3 `kMore` (data: the sender has more for this station
+after this burst — datagrams queued, or slots not in it). Source and destination are the
 12-bit station hashes (`stationHash`, of the base callsign: every SSID of a station
 shares one modem); 0xFFF is everyone.
 
@@ -233,8 +234,13 @@ ahead of the next one it expects, ignores older ones, and delivers in order.
 
 **ACK** (12 bytes): [0] the next slot expected & 0xFF; [1-8] a bitmap, bit 7 of byte 1
 first: slot expect + 1 + i received; [9] the SNR it heard the data burst at, (dB + 20) x 4;
-[10-11] 0. Sent `ackGap` (0.3 s) after the data burst ends, as an OFDM short burst
-after OFDM data, as the same floor level's short burst after floor data. The sender
+[10] the hold, 0.1 s steps (0-25.5 s): when the data burst had `kMore`, ackGap + that
+burst's length again + ackGap + its answer's length, else 0; [11] 0. Sent `ackGap`
+(0.3 s) after the data burst ends, as an OFDM short burst after OFDM data; after floor
+data, as a floor short burst of the fastest floor level whose threshold is at most the
+SNR heard less 3 dB (not slower than the data's level), or as an OFDM short burst when
+that SNR less 3 dB is 0 dB or more (shorter answers on good paths; the sender hears every
+kind). The sender
 frees every slot below `expect` and every slot the bitmap marks; the rest of the burst's
 slots go again first. A sender keeps at most 64 slots in flight.
 
@@ -266,6 +272,12 @@ above its threshold (so timeouts walk it down to the floor).
 **Channel access**: a station transmits only when its receiver senses no carrier and no
 reservation is running: a data burst heard reserves the channel until its ACK is over
 (burst end + ackGap + the answer's length + 0.2 s), any other burst for 0.2 s after it.
+**Hidden stations**: an ACK heard that is not for this station reserves the channel
+for its hold too (0.2 s + hold after it), and an ACCEPT for others until ackGap +
+`maxBurst` + ackGap + its own length after it — the caller's first data burst. So a
+station that hears only the receiver keeps off the sender's next burst (measured:
+`test_link`, two stations hidden from each other sending to a third, five runs: 29
+collisions and 864 s with the holds, 48 and 1193 s without).
 Then a gap of ackGap + one slot time (ACKs always go first), then p-persistence every
 slot time with p = min((P + 1) / 256, 1 / the stations heard in the last minute,
 itself included). A data burst without its ACK by burst end + ackGap + answer +
@@ -282,8 +294,10 @@ session id (1-255, random) and the caller's callsign; the callee answers **ACCEP
 session id, its own callsign and the SNR it heard the CALL at — the first data burst's
 rate comes from it. A CALL is sent at the floor level the rate would choose for that
 station (F4 when nothing is known; OFDM if the rung is OFDM); each unanswered CALL adds
-2 dB to the margin, so the next goes one floor level lower; after `maxCalls` (8) the
-queue for that station is dropped. A CALL heard reserves the channel until its ACCEPT
+2 dB to the margin, so the next goes one floor level lower, and backs off a random
+0..2^retries (at most 4) times the CALL's length plus ackGap; after `maxCalls` (8) the
+queue for that station is dropped. A session's first CALL waits a random 0..`callJitter`
+(1 s) first (two stations starting together). A CALL heard reserves the channel until its ACCEPT
 is over. A CALL with a session id other than the current one starts both directions
 afresh: slots numbered from 0, what was kept of the other side's codewords forgotten,
 and every datagram not yet known delivered (its last slot not acknowledged) queued again
@@ -294,12 +308,22 @@ instead of an ACK; the sender then starts afresh with a new CALL — so a statio
 restarted recovers. Two stations calling each other at once: the one with the lower
 station hash ignores the other's CALL and keeps its own. **BYE** closes a session (what
 was queued for it is dropped); the other station forgets the session, and calls again
-if it still has data. Sessions have no timeout.
+if it still has data. A session with nothing queued or in flight and nothing sent or
+heard for `idleTimeout` (live: 600 s; 0 = never) is closed with a BYE.
+
+**Signed sessions** (optional, `authKey`): stations sharing a key sign every control
+message: bytes 9-11 = the first 3 bytes of HMAC-SHA-256(key, bytes 0-8 | source hash
+(2 bytes) | destination hash (2 bytes) | UTC minute (4 bytes, seconds since 1970 / 60)),
+all big-endian; the receiver accepts a tag for its minute ±2 and ignores unsigned or
+wrongly signed control messages. Signed, not encrypted (amateur rules): only a key
+holder opens, resets or closes a session; data bursts are not signed (they need a
+session, which needs a signed CALL / ACCEPT).
 
 **Control messages** (12 bytes): [0] type: 1 CALL, 2 ACCEPT, 3 RESET, 4 BYE;
 [1] session id (RESET: 0); [2-7] the sender's callsign, 7 characters of 6 bits from the
 top bit of byte 2 (0 none, 1-26 A-Z, 27-36 0-9, 37 '/', 38 '-'; the 48th bits 0);
-[8] ACCEPT: the SNR the CALL was heard at, (dB + 20) x 4; [9-11] 0.
+[8] ACCEPT: the SNR the CALL was heard at, (dB + 20) x 4; [9-11] the tag of a signed
+session, else 0.
 
 **KISS TNC**: KISS over TCP (any number of clients) and over a pseudo-terminal; data
 frames carry AX.25: UI frames go as broadcasts, others reliably to the station their

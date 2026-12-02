@@ -78,12 +78,55 @@ const std::vector<Rung>& sdrLadder() {
     return v;
 }
 
+// The other HF profiles: OFDM levels only (the floor levels are HF-2750's).  HF-2300 and HF-Robust take
+// HF-2750's OFDM thresholds moved by how their power spreads per carrier (46 carriers: 0.7 dB more each,
+// 96: 2.5 dB less); HF-500's are measured (docs/RESULTS.md, X5: noise only, 90 %).
+std::vector<Rung> shifted(double dB, double level2) {
+    std::vector<Rung> v;
+    Rung two = {false, 2, level2, 1, false, "2 BPSK 1/4"};
+    v.push_back(two);
+    const std::vector<Rung>& hf = hfLadder();
+    for (std::size_t i = 0; i < hf.size(); ++i)
+        if (!hf[i].floor) {
+            Rung r = hf[i];
+            r.thresholdDb += dB;
+            v.push_back(r);
+        }
+    return v;
+}
+
+const std::vector<Rung>& hf2300Ladder() {
+    static const std::vector<Rung> v = shifted(-0.7, -1.7);
+    return v;
+}
+
+const std::vector<Rung>& hfRobustLadder() {
+    static const std::vector<Rung> v = shifted(2.5, 1.5);
+    return v;
+}
+
+const std::vector<Rung>& hf500Ladder() {
+    static const std::vector<Rung> v = {
+        {false, 2, -3.0, 1, false, "2 BPSK 1/4"},    {false, 3, 0.0, 1, false, "3 QPSK 1/3"},
+        {false, 4, 0.0, 1, false, "4 QPSK 1/2"},     {false, 5, 0.0, 1, false, "5 QPSK 2/3"},
+        {false, 6, 0.0, 1, false, "6 QPSK 3/4"},     {false, 7, 5.0, 4, false, "7 16QAM 1/2"},
+        {false, 8, 5.0, 4, false, "8 16QAM 2/3"},    {false, 9, 10.0, 4, false, "9 16QAM 3/4"},
+        {false, 10, 10.0, 4, false, "10 64QAM 2/3"}, {false, 11, 10.0, 4, false, "11 64QAM 3/4"},
+        {false, 12, 15.0, 4, false, "12 64QAM 5/6"}, {false, 13, 20.0, 4, false, "13 256QAM 3/4"},
+        {false, 14, 20.0, 4, false, "14 256QAM 7/8"},
+    };
+    return v;
+}
+
 }  // namespace
 
 const std::vector<Rung>& ladder(const speedx::Profile& p) {
     if (&p == &speedx::fmVoice()) return fmVoiceLadder();
     if (&p == &speedx::fmData()) return fmDataLadder();
     if (p.iq) return sdrLadder();
+    if (&p == &speedx::hf2300()) return hf2300Ladder();
+    if (&p == &speedx::hf500()) return hf500Ladder();
+    if (&p == &speedx::hfRobust()) return hfRobustLadder();
     return hfLadder();
 }
 

@@ -94,7 +94,7 @@ int devices() {
 int decode(const std::string& path, const std::string& profile) {
     const speedx::Profile* prof = speedx::profileNamed(profile.empty() ? "hf2750" : profile);
     if (!prof) {
-        std::fprintf(stderr, "profile \"%s\": hf2750, fm-voice, fm-data, sdr-25, sdr-50 or sdr-100\n", profile.c_str());
+        std::fprintf(stderr, "profile \"%s\": hf2750, hf2300, hf500, hf-robust, fm-voice, fm-data, sdr-25, sdr-50 or sdr-100\n", profile.c_str());
         return 2;
     }
     audio::Recording rec;

@@ -11,6 +11,10 @@
 // ============================================================================
 #include "Engine.h"
 
+#include <ctime>
+
+#include "Auth.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -38,14 +42,17 @@ int rungIndex(bool floor, int level, const speedx::Profile& p) {
 
 }  // namespace
 
-std::vector<std::uint8_t> encodeAck(std::uint32_t expect, std::uint64_t bitmap, double snrDb) {
+std::vector<std::uint8_t> encodeAck(std::uint32_t expect, std::uint64_t bitmap, double snrDb, double holdSeconds) {
     std::vector<std::uint8_t> d(static_cast<std::size_t>(speedx::kShortBytes), 0);
     d[0] = static_cast<std::uint8_t>(expect & 0xFF);
     for (int i = 0; i < 8; ++i) d[static_cast<std::size_t>(1 + i)] = static_cast<std::uint8_t>(bitmap >> (56 - 8 * i));
     const double q = std::max(0.0, std::min(255.0, std::floor((snrDb + 20) * 4 + 0.5)));
     d[9] = static_cast<std::uint8_t>(q);
+    d[10] = static_cast<std::uint8_t>(std::max(0.0, std::min(255.0, std::ceil(holdSeconds * 10))));
     return d;
 }
+
+double ackHold(const std::vector<std::uint8_t>& d) { return d.size() > 10 ? d[10] / 10.0 : 0; }
 
 bool decodeAck(const std::vector<std::uint8_t>& d, std::uint8_t& expectLow, std::uint64_t& bitmap, double& snrDb) {
     if (d.size() != static_cast<std::size_t>(speedx::kShortBytes)) return false;
@@ -289,6 +296,7 @@ void Engine::deliverSlots(Peer& p) {
 // A data burst: first, when the last ACK reported codewords missing, increments for them (in their order,
 // each from where its bits stopped); then new codewords: slots to send again, then new slots.
 bool Engine::buildData(Peer& p, double now, Tx& out) {
+    p.lastActive = now;
     int ri = rungOf(p);
     // increments may go some rungs faster (fewer bits: a codeword that just missed needs only a little more),
     // at a rung of the same LDPC size; new codewords then wait for the next burst
@@ -385,6 +393,7 @@ bool Engine::buildData(Peer& p, double now, Tx& out) {
     }
     if (out.codewords.empty()) return false;
     p.lastGroups = groups;
+    if (!p.queue.empty() || p.out.size() > chosen.size()) out.header.flags |= kMore;  // (datagrams queued, or slots not in this burst)
     out.duration = burstSeconds(r, static_cast<int>(out.codewords.size()), prof());
     awaiting_ = true;
     awaitPeer_ = p.hash;
@@ -409,7 +418,16 @@ bool Engine::buildControl(Peer& p, int type, double now, Tx& out) {
     out.header.flags = kControl;
     out.header.source = self_;
     out.header.destination = p.hash;
+    if (type == kCall) {  // a session's first CALL waits a random 0..callJitter (two stations starting at once)
+        if (p.callSession != p.session) {
+            p.callSession = p.session;
+            p.callNotBefore = now + std::uniform_real_distribution<double>(0, std::max(0.0, cfg_.callJitter))(rng_);
+        }
+        if (now < p.callNotBefore) return false;
+    }
     out.shortData = encodeControl(c);
+    sign(out.shortData, p.hash);
+    p.lastActive = now;
     out.duration = r.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(r.level)) : speedx::Modulator::shortDuration(prof());
     if (type == kCall) {
         awaiting_ = true;
@@ -467,6 +485,20 @@ void Engine::answer(const Rx& rx, int kind, const std::vector<std::uint8_t>& dat
     a.peer = rx.burst.header.source;
     a.floor = rx.floor;
     a.level = rx.burst.header.level;
+    // A floor burst heard well above its level's threshold: answer at a faster floor level, or as an OFDM
+    // short burst (good from about 0 dB), with 3 dB to spare for the way back - shorter answers (an F0
+    // answer lasts 17.7 s).  The sender hears every level.
+    if (rx.floor && rx.burst.headerOk) {
+        const std::vector<Rung>& l = ladder(prof());
+        const double snr = rx.burst.snrDb - 3;
+        if (snr >= 0) {
+            a.floor = false;
+            a.level = 2;
+        } else {
+            for (std::size_t i = 0; i < l.size(); ++i)
+                if (l[i].floor && l[i].level > a.level && l[i].thresholdDb <= snr) a.level = l[i].level;
+        }
+    }
     a.kind = kind;
     a.data = data;
     for (std::size_t i = 0; i < acks_.size(); ++i)
@@ -555,7 +587,8 @@ void Engine::heard(const Rx& rx, double now) {
         reserve(rx.end + cfg_.ackGap + answerSeconds(r, prof()) + 0.2);
         if (dst == self_) onData(rx, now);
     } else if (kind == kAck && b.shortOk) {
-        reserve(rx.end + 0.2);
+        // an ACK for others: keep off for the hold it carries (the sender's next burst, which we may not hear)
+        reserve(rx.end + 0.2 + (dst != self_ && cfg_.ackReservation ? ackHold(b.shortData) : 0));
         if (dst == self_) onAck(rx, now);
     } else if (kind == kBroadcast && b.header.codewords > 0) {
         reserve(rx.end + 0.2);
@@ -563,18 +596,26 @@ void Engine::heard(const Rx& rx, double now) {
     } else if (kind == kControl && b.shortOk) {
         Control c;
         // a CALL holds the channel until its ACCEPT (as long as the CALL) is over
-        if (decodeControl(b.shortData, c) && c.type == kCall) reserve(rx.end + cfg_.ackGap + shortSeconds(rx.floor, rx.burst.header.level, prof()) + 0.2);
+        const bool known = decodeControl(b.shortData, c);
+        if (known && c.type == kCall) reserve(rx.end + cfg_.ackGap + shortSeconds(rx.floor, rx.burst.header.level, prof()) + 0.2);
+        // an ACCEPT for others: the caller's first data burst follows, which we may not hear (hidden stations)
+        else if (known && c.type == kAccept && dst != self_ && cfg_.ackReservation)
+            reserve(rx.end + cfg_.ackGap + cfg_.maxBurst + cfg_.ackGap + shortSeconds(rx.floor, rx.burst.header.level, prof()) + 0.2);
         else reserve(rx.end + 0.2);
         if (dst == self_) onControl(rx, now);
     }
 }
 
 void Engine::onControl(const Rx& rx, double now) {
-    (void)now;
     Control c;
     if (!decodeControl(rx.burst.shortData, c)) return;
     const unsigned src = rx.burst.header.source;
+    if (!cfg_.authKey.empty() && !controlSigned(rx.burst.shortData, cfg_.authKey, src, self_, minuteNow())) {
+        ++stats_.authRejected;
+        return;
+    }
     Peer& p = peer(src);
+    p.lastActive = now;
     if (!c.callsign.empty()) p.callsign = c.callsign;
     p.haveHeard = true;
     p.heardSnr = rx.burst.snrDb;
@@ -619,9 +660,9 @@ void Engine::onControl(const Rx& rx, double now) {
 }
 
 void Engine::onData(const Rx& rx, double now) {
-    (void)now;
     const speedx::Burst& b = rx.burst;
     Peer& p = peer(b.header.source);
+    p.lastActive = now;
     p.haveHeard = true;
     p.heardSnr = b.snrDb;
     if (p.state != 2) {  // data without a session (we restarted, or never had one): ask for a new one
@@ -679,16 +720,22 @@ void Engine::onData(const Rx& rx, double now) {
     std::uint64_t bitmap = 0;
     for (int i = 0; i < 64; ++i)
         if (p.got.count(p.expect + 1 + static_cast<std::uint32_t>(i))) bitmap |= 1ull << (63 - i);
-    answer(rx, kAck, encodeAck(p.expect, bitmap, b.snrDb));
+    double hold = 0;
+    if (cfg_.ackReservation && (b.header.flags & kMore)) {  // the next burst like this one, then its ACK
+        const int ri = rungIndex(rx.floor, b.header.level, prof());
+        const Rung& r = ladder(prof())[static_cast<std::size_t>(ri >= 0 ? ri : 0)];
+        hold = cfg_.ackGap + burstSeconds(r, b.header.codewords, prof()) + cfg_.ackGap + answerSeconds(r, prof());
+    }
+    answer(rx, kAck, encodeAck(p.expect, bitmap, b.snrDb, hold));
 }
 
 void Engine::onAck(const Rx& rx, double now) {
-    (void)now;
     std::uint8_t e = 0;
     std::uint64_t bitmap = 0;
     double snr = 0;
     if (!decodeAck(rx.burst.shortData, e, bitmap, snr)) return;
     Peer& p = peer(rx.burst.header.source);
+    p.lastActive = now;
     ++stats_.acksHeard;
     p.haveReported = true;
     p.reported = snr;
@@ -780,8 +827,12 @@ void Engine::timeout(double now) {
             p.session = 0;
             p.retries = 0;
         }
-        const int range = 4 << std::min(p.retries, 5);
-        backoffUntil_ = now + cfg_.slotTime * std::uniform_int_distribution<int>(0, range)(rng_);
+        // back off a random 0..2^retries CALLs' time (at most 4) (a CALL at the floor levels lasts seconds: two stations
+        // that cannot hear each other would otherwise call again together and collide again at the callee)
+        const Rung& r = ladder(prof())[static_cast<std::size_t>(rungOf(p))];
+        const double call = shortSeconds(r.floor, r.floor ? r.level : 2, prof()) + cfg_.ackGap;
+        const double range = std::max(4 * cfg_.slotTime, call * static_cast<double>(1 << std::min(p.retries, 2)));
+        backoffUntil_ = now + std::uniform_real_distribution<double>(0, range)(rng_);
         return;
     }
     for (std::size_t i = 0; i < inFlight_.size(); ++i) {
@@ -810,8 +861,26 @@ void Engine::timeout(double now) {
 
 // ---- the channel ---------------------------------------------------------------------------------
 
+long long Engine::minuteNow() const {
+    if (cfg_.utcMinute) return cfg_.utcMinute();
+    return static_cast<long long>(std::time(0)) / 60;
+}
+
+void Engine::sign(std::vector<std::uint8_t>& d, unsigned destination) const {
+    if (!cfg_.authKey.empty()) signControl(d, cfg_.authKey, self_, destination, minuteNow());
+}
+
 bool Engine::poll(double now, Tx& out) {
     if (now < txEnd_) return false;
+    // sessions idle for idleTimeout (nothing to send, nothing sent or heard) are closed with a BYE
+    if (cfg_.idleTimeout > 0)
+        for (std::map<unsigned, Peer>::iterator i = peers_.begin(); i != peers_.end(); ++i) {
+            Peer& p = i->second;
+            if (p.state == 2 && !p.bye && p.queue.empty() && p.out.empty() && p.lastActive >= 0 && now - p.lastActive > cfg_.idleTimeout) {
+                p.bye = true;
+                ++stats_.idleClosed;
+            }
+        }
     // an ACK owed goes at its time, whatever the channel (the channel is reserved for it)
     for (std::size_t i = 0; i < acks_.size(); ++i) {
         if (now < acks_[i].at) continue;
@@ -831,6 +900,7 @@ bool Engine::poll(double now, Tx& out) {
         out.header.source = self_;
         out.header.destination = a.peer;
         out.shortData = a.data;
+        if (a.kind == kControl) sign(out.shortData, a.peer);
         out.duration = a.floor ? speedx::FloorModulator::shortDuration(*speedx::floorLevelByNumber(a.level)) : speedx::Modulator::shortDuration(prof());
         txEnd_ = now + out.duration;
         contending_ = false;

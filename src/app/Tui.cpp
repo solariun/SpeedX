@@ -140,10 +140,12 @@ int runTui(Settings& settings, const std::string& path) {
            fSlot = num(settings, "slot_time"), fAckGap = num(settings, "ack_gap"), fBurst = num(settings, "max_burst");
     int fPort = static_cast<int>(num(settings, "kiss_port")), fP = static_cast<int>(num(settings, "persistence"));
     bool fPty = yes(settings, "kiss_pty"), fFloor = yes(settings, "floor");
+    std::string fAuth = get(settings, "auth_key");
+    double fIdle = num(settings, "idle_timeout"), fJitter = num(settings, "call_jitter");
     const std::string profNow = get(settings, "profile");
-    static const char* const kProfiles[] = {"hf2750", "fm-voice", "fm-data", "sdr-25", "sdr-50", "sdr-100"};
+    static const char* const kProfiles[] = {"hf2750", "hf2300", "hf500", "hf-robust", "fm-voice", "fm-data", "sdr-25", "sdr-50", "sdr-100"};
     int fProfile = 0;
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 9; ++i)
         if (profNow == kProfiles[i]) fProfile = i;
     int fRadio = get(settings, "radio") == "hackrf" ? 1 : 0;
     double fFreqMHz = num(settings, "frequency") / 1e6, fRxGain = num(settings, "rx_gain"), fPpm = num(settings, "ppm");
@@ -243,6 +245,9 @@ int runTui(Settings& settings, const std::string& path) {
         n["ack_gap"] = fmt("%g", fAckGap);
         n["max_burst"] = fmt("%g", fBurst);
         n["floor"] = fFloor ? "yes" : "no";
+        n["auth_key"] = fAuth;
+        n["idle_timeout"] = fmt("%g", fIdle);
+        n["call_jitter"] = fmt("%g", fJitter);
         settings = n;
         std::string e;
         if (!writeIni(path, settings, e)) app.notify(e, 5, Tone::Bad);
@@ -252,7 +257,8 @@ int runTui(Settings& settings, const std::string& path) {
 
     form.section("Station")
         .text("Callsign", &fCall, "required to transmit")
-        .choice("Radio path", {"HF (SSB): hf2750", "FM microphone and speaker: fm-voice", "FM 9600 data port: fm-data", "SDR 25 kHz: sdr-25",
+        .choice("Radio path", {"HF (SSB): hf2750", "HF, narrower filters: hf2300", "HF, 500 Hz: hf500", "HF, robust (NVIS, disturbed): hf-robust",
+                               "FM microphone and speaker: fm-voice", "FM 9600 data port: fm-data", "SDR 25 kHz: sdr-25",
                                "SDR 50 kHz: sdr-50", "SDR 100 kHz: sdr-100"}, &fProfile)
         .choice("Radio", {"sound card (a transceiver)", "HackRF One"}, &fRadio)
         .section("Path to the air")
@@ -282,6 +288,10 @@ int runTui(Settings& settings, const std::string& path) {
         .number("ACK gap (s)", &fAckGap, 0.1, 3, 0.05, 2)
         .number("Burst (s)", &fBurst, 1, 30, 0.5, 1)
         .check("Floor levels (below 0 dB)", &fFloor)
+        .section("Sessions")
+        .text("Shared key (signed, not encrypted)", &fAuth, "empty: off")
+        .number("Idle timeout (s, 0: never)", &fIdle, 0, 86400, 60, 0)
+        .number("First CALL delay, up to (s)", &fJitter, 0, 30, 0.5, 1)
         .separator()
         .button("Apply and save", apply);
 

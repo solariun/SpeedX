@@ -7,7 +7,8 @@ measurements: [docs/RESULTS.md](../../docs/RESULTS.md). Strict C++11, MIT.
 
 | Part | Files | What |
 |---|---|---|
-| Ladder | `Ladder.h/.cpp` | the 17 rungs (F0-F4, OFDM 3-14), thresholds, burst and ACK durations |
+| Ladder | `Ladder.h/.cpp` | each profile's rungs (HF-2750: F0-F4, OFDM 3-14; the others OFDM only), thresholds, burst and ACK durations |
+| Auth | `Auth.h/.cpp` | SHA-256, HMAC-SHA-256 and the 24-bit tags of signed sessions |
 | Engine | `Engine.h/.cpp` | one station: queues, 116-byte slots, ACKs and selective repeat, incremental redundancy, rate, channel access — driven by the caller's clock, no threads |
 | Phy | `Phy.h/.cpp` | an engine's bursts as SpeedX audio and back (both demodulators) |
 | KISS | `Kiss.h/.cpp` | KISS framing; `KissTnc`: clients over TCP and a pseudo-terminal, AX.25 UI frames as broadcasts, the rest reliably to their destination |
@@ -49,9 +50,17 @@ gives the callsign a station sent in its CALL or ACCEPT (the hash is what a burs
 header carries), and `engine.disconnect("N1CALL")` closes the session with a BYE and
 drops what was queued for it. `Stats` counts `calls`, `accepts` and `resets`.
 
+Optional, in `Engine::Config`: `authKey` (stations sharing a key sign their CALL,
+ACCEPT, RESET and BYE; unsigned ones are ignored and counted in `Stats::authRejected`;
+the clocks must agree within 2 minutes of UTC), `idleTimeout` (a quiet session is
+closed with a BYE; `Stats::idleClosed`), `callJitter` (a random delay before a
+session's first CALL), `ackReservation` (on by default: ACKs and ACCEPTs make stations
+they are not for keep off the sender's next burst — hidden stations).
+
 Tests: `tests/test_link.cpp` (model of the air: two to four stations, losses, collisions,
 the floor, the rate, broadcasts, link failure, incremental redundancy, sessions: CALL /
-ACCEPT, restarts on either side, BYE), `tests/test_link_audio.cpp` (real SpeedX
+ACCEPT, restarts on either side, BYE, signed sessions, the idle timeout, hidden
+stations), `tests/test_link_audio.cpp` (real SpeedX
 audio), `tests/test_kiss.cpp` (framing, AX.25 addresses, two TNCs over TCP and
 pseudo-terminals), `tests/test_ax25.cpp` (AX25Toolkit's AX.25, from the
 `external/AX25Toolkit` submodule, unchanged: two sessions at once over SpeedX).
