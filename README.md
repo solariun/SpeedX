@@ -37,7 +37,7 @@ Measured on the simulator (net bits per second while sending; [docs/RESULTS.md](
 | −10 dB | 97 | 73 |
 | −5 dB | 229 | 210 |
 | 0 dB | 745 | 543 |
-| 10 dB | 4,040 | 1,829 |
+| 10 dB | 4,040 | 1,705 |
 | 20 dB | 9,249 | 5,189 |
 | 30 dB | 13,022 | 7,257 |
 

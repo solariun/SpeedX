@@ -59,7 +59,7 @@ with every change.
 
 | # | Requirement | Status |
 |---|---|---|
-| R1 | Faster than the best-known HF modems at every SNR measured | done except 10-15 dB under fading (0.93-0.95x, within the spread) and −15 dB under fading (nobody delivers) — E3, E4 |
+| R1 | Faster than the best-known HF modems at every SNR measured | done except 10-15 dB under fading (0.79-0.87x, 32 bursts a point: P5) and −15 dB under fading (nobody delivers) — E3, E4 |
 | R2 | Down to about −15 dB | 25 bps at −15 dB on a clean channel (E4) |
 | R3 | Many stations on one channel; reliable datagrams | done (E5) |
 | R4 | Works with AX.25 programs | KISS TNC, AX25Toolkit sessions (E6) |
