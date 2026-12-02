@@ -56,9 +56,9 @@ high latitude up to 7 ms and 30 Hz [P]. SpeedX is tested against these in a simu
 | Profile | Use | Band (audio) | Spacing | Carriers | CP | Symbol | Notes |
 |---|---|---|---|---|---|---|---|
 | **HF-2750** | HF, good / normal | 200–2900 Hz | 50 Hz | 54 | 5 ms (2.5 ms "short" on good paths) | 25 ms | the main mode |
-| **HF-2300** | HF, narrower filters | 350–2650 Hz | 50 Hz | 46 | 5 ms | 25 ms | |
-| **HF-500** | crowded bands | 1250–1750 Hz | 50 Hz | 10 | 5 ms | 25 ms | |
-| **HF-Robust** | NVIS, disturbed, high latitude | 300–2700 Hz | 25 Hz | 96 | 8 ms | 48 ms | 7 ms delay tolerant |
+| **HF-2300** | HF, narrower filters | 350–2650 Hz | 50 Hz | 46 | 5 ms | 25 ms | built (X5, `hf2300`) [M] |
+| **HF-500** | crowded bands | 1250–1750 Hz | 50 Hz | 10 | 5 ms | 25 ms | built (X5, `hf500`): a 36-symbol header and 66-symbol short bursts (the same repetition on 10 carriers) [M] |
+| **HF-Robust** | NVIS, disturbed, high latitude | 300–2700 Hz | 25 Hz | 96 | 8 ms (no short prefix) | 48 ms | built (X5, `hf-robust`): 7 ms delay tolerant [M] |
 | **Floor** | weakest signals | 200–2850 Hz | 50 Hz | 54, BPSK/QPSK with repetition | 5 ms | 25 ms | built (X3b, `src/speedx/Floor.h`): levels F0–F4, 33–745 bps, down to −15 dB [M, docs/RESULTS.md] |
 | **FM-Voice** | FM radios, mic/speaker | 450–2850 Hz | 75 Hz | 32 | 1 ms | 14.3 ms | built (X5, `fm-voice`): pre/de-emphasis learned by the channel estimate; OFDM levels 2–12 [M] |
 | **FM-Data** | 9600 data port | 300–5800 Hz | 100 Hz | 55 | 1 ms | 11 ms | built (X5, `fm-data`): levels 2–14 [M] |
@@ -365,7 +365,7 @@ it transmits, it hears silence and the clock goes on. Live ACK gap 0.5 s, grace 
 | X2 | LDPC family: design tools, encoder, decoder | done: within about 1 dB of the code's thresholds |
 | X3 | HF-2750 OFDM levels 2–14 and floor levels F0–F4 | done, measured (docs/RESULTS.md) |
 | X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ, sessions (CALL / ACCEPT / RESET / BYE) (§5.2) | done |
-| X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | FM-Voice, FM-Data, SDR-25/50/100 built and measured (docs/RESULTS.md), each with its ladder; clip-and-filter on every OFDM burst; HF-2300, HF-500, Robust to do |
+| X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | done: every profile built and measured (docs/RESULTS.md), each with its ladder; clip-and-filter on every OFDM burst |
 | X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | done for the sound card, headless and TUI (`speedx run`, `speedx tui`, `libspeedx-live`), every profile; the HackRF One directly (SSB for hf2750, IQ for sdr-25/50/100) |
 | X7 | This document becomes the full bit-exact specification | to do |
 
