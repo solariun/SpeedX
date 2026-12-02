@@ -3,6 +3,10 @@
 **Design and specification, version 0.2 (2026-12-02).** Approved design (2026-12-01);
 §3.2a, §5.2 and the measurements describe what is built.
 
+**The bit-exact specification is [SPEC.md](SPEC.md)**: everything a second implementation
+needs, from the code (where the two differ, SPEC.md and the code win; SPEC.md §11 lists
+where). This document keeps the design and its reasons.
+
 SpeedX is an independent protocol: fully documented, free to implement, built for the
 highest throughput a voice channel allows, and for SDR's wider channels. It takes no
 tables, seeds or code from any other modem. Code: MIT (this repository). This
@@ -367,7 +371,7 @@ it transmits, it hears silence and the clock goes on. Live ACK gap 0.5 s, grace 
 | X4 | Link layer: ACK bursts, selective repeat, rate, shared channel, KISS TNC, AX25Toolkit on top, IR-HARQ, sessions (CALL / ACCEPT / RESET / BYE) (§5.2) | done |
 | X5 | Profiles: HF-2300, HF-500, Robust, FM-Voice, FM-Data, SDR | done: every profile built and measured (docs/RESULTS.md), each with its ladder; clip-and-filter on every OFDM burst |
 | X6 | A SpeedX program (sound card and SDR, live, TUI and headless) and a streaming receiver | done for the sound card, headless and TUI (`speedx run`, `speedx tui`, `libspeedx-live`), every profile; the HackRF One directly (SSB for hf2750, IQ for sdr-25/50/100) |
-| X7 | This document becomes the full bit-exact specification | to do |
+| X7 | This document becomes the full bit-exact specification | done: [SPEC.md](SPEC.md), with generated tables and test vectors (`bin/speedx-vectors`) and a second transmitter written from it (`tests/test_spec.cpp`) |
 
 ## 8. Decisions (approved by Gustavo)
 
