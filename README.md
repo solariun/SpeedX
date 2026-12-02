@@ -9,7 +9,9 @@ licence; the protocol specification is CC BY 4.0, so anyone may implement it.
   13 kbps), and 5 floor levels (BPSK/QPSK with repetition, a long coherent preamble,
   decision-directed channel estimation) from 745 bps down to 33 bps at −15 dB.
   Incremental redundancy: a codeword that fails is completed with new parity.
-  Other profiles: **FM-Voice** (an FM radio's microphone and speaker, up to 8.6-12 kbps)
+  Other profiles: **HF-2300** (narrower filters, up to 11 kbps), **HF-500** (a 500 Hz
+  slot, up to 1.4 kbps), **HF-Robust** (NVIS and disturbed paths: 7 ms of delay spread),
+  **FM-Voice** (an FM radio's microphone and speaker, up to 8.6-12 kbps)
   and **FM-Data** (its 9600 data port, up to 28 kbps), and **SDR-25/50/100**
   (complex baseband for an SDR, up to 114 / 226 / 385 kbps) — measured in
   [docs/RESULTS.md](docs/RESULTS.md).
@@ -21,7 +23,9 @@ licence; the protocol specification is CC BY 4.0, so anyone may implement it.
   several connected sessions at once).
   A radio with a Bluetooth KISS TNC (BLE or Classic) becomes a serial or TCP KISS port
   with [BTKissBridge](https://github.com/solariun/BTKissBridge), so the same AX.25
-  programs run over either.
+  programs run over either. [AX25Net](https://github.com/solariun/AX25Net) puts a
+  whole network on it: a TCP gateway and host API, peer links, an IRC server, IP over
+  AX.25 — over SpeedX, VARA or any KISS TNC.
 * **A channel simulator** — ITU-R F.1487 HF fading, noise, offset, clock error, SSB
   filter, clipping, FM — every figure is measured, not estimated.
 
@@ -93,7 +97,8 @@ status line every 10 s shows the stations, their rate and SNR. Settings live in
 `speedx help` lists them); nothing is sent without a callsign. `--for SECONDS` stops it
 after a while. `--profile` picks the radio path: `hf2750` (SSB, the default), `fm-voice`
 (an FM radio's microphone and speaker) or `fm-data` (its 9600 data port); both stations
-must use the same one (`sdr-25`, `sdr-50`, `sdr-100` need a HackRF). PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
+must use the same one (`hf2300`, `hf500`, `hf-robust` too; `sdr-25`, `sdr-50`, `sdr-100`
+need a HackRF). PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
 invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BAUD]`.
 
 ### A HackRF One instead of a transceiver
@@ -132,7 +137,7 @@ the profile's rate).
 
 * `speedx-curve PROFILE "LEVEL|F0..F4,..." "SNR,..." BURSTS [SEED]` — throughput against SNR;
   PROFILE is an HF channel (`awgn`, `mid-moderate`, …), `fm-voice`, `fm-data`, or
-  `sdr-25` / `sdr-50` / `sdr-100` (optionally `:CHANNEL`).
+  `hf2300` / `hf500` / `hf-robust` / `sdr-25` / `sdr-50` / `sdr-100` (optionally `:CHANNEL`).
 * `link-curve PROFILE "SNR,..." BYTES "SEED,..." [STEP]` — whole transfers between two
   stations over real SpeedX audio, incremental redundancy off, on, and on with faster
   increments.

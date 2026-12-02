@@ -358,6 +358,44 @@ FM-Voice 8,628 behind a 6 dB limiter (0.68× of narrow's 12,750), 12,138 behind 
 one (0.95×). 256QAM does not survive a hard 6 dB limiter, so FM-Voice's ladder stops at
 level 12 (64QAM 5/6); a radio with more headroom would allow 13-14.
 
+### Other HF profiles (`hf2300`, `hf500`, `hf-robust`)
+
+Each through an SSB receive filter fitting it (HF-2300 300-2700 Hz, HF-500 1200-1800 Hz,
+HF-Robust 100-2950 Hz), the SNR in 2.5 kHz as for HF-2750, offset ±5 Hz; 12 bursts a
+point (HF-500: 6). The best level delivering 90 % or more, net bits per second.
+
+| SNR | HF-2300 noise | HF-2300 mid-moderate | HF-500 noise | HF-500 mid-moderate |
+|---|---|---|---|---|
+| 0 dB | 337 | 0 | 285 | 0 |
+| 5 dB | 1,908 | 309 | 626 | 0 |
+| 10 dB | 3,788 | 1,235 | 956 | 62 |
+| 15 dB | 5,152 | 2,020 | 1,121 | 209 |
+| 20 dB | 7,870 | 1,815 | 1,423 | 0 |
+| 25 dB | 10,975 | 3,788 | 1,423 | 150 |
+| 30 dB | 10,975 | 3,577 | 1,423 | 150 |
+
+HF-2300 tops at 10,975 bps (84 % of HF-2750's 13,022, in 85 % of its band). HF-500 is
+made for a quiet 500 Hz slot on noise; on a fading path its 10 carriers and long bursts
+(a codeword spans 4-15 s) leave it weak — HF-Robust or HF-2750 there.
+
+HF-Robust against HF-2750 where HF-2750's 5 ms prefix is short or the fading fast:
+
+| SNR | HF-Robust mid-disturbed (2 ms, 1 Hz) | HF-2750 mid-disturbed | HF-Robust NVIS (7 ms, 1 Hz) | HF-2750 NVIS |
+|---|---|---|---|---|
+| 5 dB | 319 | 359 | 319 | 0 |
+| 10 dB | 931 | 1,056 | 905 | 0 |
+| 15 dB | 1,681 | 1,573 | 853 | 359 |
+| 20 dB | 2,902 | 968 | 1,275 | 0 |
+| 25 dB | 1,836 | 391 | 1,333 | 0 |
+| 30 dB | 2,660 | 1,982 | 1,275 | 0 |
+
+On NVIS (7 ms of delay spread) HF-2750 hardly works and HF-Robust carries 0.3-1.3 kbps;
+on disturbed mid-latitude paths HF-Robust is ahead from 15 dB. Under fading 12 bursts a
+point still leave a few hundred bps of spread (the dips at 20-25 dB). On the
+high-latitude disturbed channel (30 Hz Doppler) no profile delivers 90 % at any SNR.
+`tests/test_hf_profiles.cpp`: every level of each at 30 dB, short bursts at 5 dB, two
+engines over real audio.
+
 ### SDR, complex baseband (`sdr-25`, `sdr-50`, `sdr-100`)
 
 IQ through `sim::Channel::applyIQ` on noise only (no fading: line of sight on 2 m /

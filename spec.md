@@ -62,7 +62,7 @@ with every change.
 | R3 | Many stations on one channel; reliable datagrams | done (E5) |
 | R4 | Works with AX.25 programs | KISS TNC, AX25Toolkit sessions (E6) |
 | R5 | Fully free | MIT, specification CC BY 4.0 |
-| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | live program and TUI on a sound card (X6, E11); FM-Voice, FM-Data and SDR-25/50/100 built and measured (E12, E13); the HackRF link (SSB or IQ) built (E14); HF-2300, HF-500, Robust to do |
+| R6 | Other profiles (HF-2300, HF-500, Robust, FM, SDR); a live program | done: every profile built and measured (E12, E13, E16); live program and TUI on a sound card (E11) and a HackRF (E14) |
 
 ## 3. Evidence
 
@@ -79,7 +79,7 @@ with every change.
 | E7 | `test_harq` 4/4 | one increment decodes every failed codeword 5 dB under the level's threshold (OFDM 64QAM 3/4: 18/18; same bits again: 12/18); floor F4 12/12 |
 | E12 | `test_fm` 7/7, docs/RESULTS.md | the FM paths' SNR and noise slope as asked; every ladder level through its FM path at 40 dB; two engines at 20 dB over each FM path, 4 kB whole; FM-Data 28,351 bps from 25 dB (1.12× VARA FM wide), FM-Voice 8,628 behind a 6 dB limiter, 12,138 behind 9 dB |
 | E13 | `test_sdr` 10/10, docs/RESULTS.md | IQ channel SNR 10.00 dB for 10; every level of SDR-25/50/100 at 35 dB, 120 Hz off; short bursts at 0 dB; 114 / 226 / 385 kbps at 25 dB, the same thresholds for all three |
-| E16 | `test_hf_profiles` 12/12 | HF-2300, HF-500, HF-Robust through SSB filters fitting each: every ladder level at 30 dB, short bursts at 5 dB, two engines over real audio (3 kB at 15 dB in 9-10 s; HF-500 1 kB at 20 dB in 21 s). Curves: docs/RESULTS.md. |
+| E16 | `test_hf_profiles` 12/12, docs/RESULTS.md | HF-2300, HF-500, HF-Robust through SSB filters fitting each: every ladder level at 30 dB, short bursts at 5 dB, two engines over real audio (3 kB at 15 dB in 9-10 s; HF-500 1 kB at 20 dB in 21 s). Curves: HF-2300 up to 10,975 bps (84 % of HF-2750); HF-500 up to 1,423 bps on noise, weak under fading; HF-Robust on NVIS (7 ms) 0.3-1.3 kbps where HF-2750 hardly works, ahead under disturbed fading from 15 dB. |
 | E15 | `test_link` 25/25 | SHA-256 (FIPS 180-4 vectors), HMAC-SHA-256 (RFC 4231 case 2); a tag accepted 2 minutes off, not 3, not with another key or for another station; signed session with the same key delivers, with another key every CALL is refused; idle timeout 30 s closes a session; two stations calling at once: 1 CALL, 7 s; hidden stations (two senders that cannot hear each other, five runs): 29 collisions / 864 s with the holds against 48 / 1193 s without, everything delivered. Live at −7 dB over five seeds: 70-219 s with the first-CALL delay, 56-171 s without (the spread is lost floor CALLs, not the delay). |
 | E14 | `test_hackrf_tx` 76/76, `test_sdr` 12/12 | the HackRF link in IQ mode on a fake board: an sdr-25 burst sent at 2.016 MS/s, captured, brought down and decoded whole, the receiver given exactly the silence sent (44,256 samples); the real form loses nothing (level 8 at 12 dB: 24/24 codewords through IQ and through the real form); two live sdr-25 stations over simulated IQ at 15 dB, offsets ±200 Hz: 20 kB and 5 kB both ways in 12.6 s. Not yet on a real board. |
 | E11 | `test_live` 4/4, `speedx` on this Mac | streaming receiver: 5 kinds of burst, each heard once within 0.16 s of its end; two live stations over simulated audio: 3 + 1 kB at 12 dB in 36 s, 1.5 kB at 3 dB under fading in 53 s, 300 bytes at −7 dB in 56 s; `speedx run` on the Mac's microphone: KISS TCP and pseudo-terminal up, status lines, clean stop; `speedx decode` on a WAV: OFDM data, ACK and floor bursts |
@@ -97,7 +97,7 @@ with every change.
 
 ## 5. Plan
 
-X4 done → X5 profiles (FM, SDR done; HF-2300, HF-500, Robust left) → X6 a live program (sound card and HackRF done)
+X4 done → X5 profiles done → X6 a live program (sound card and HackRF) done
 and streaming receiver → X7 the bit-exact specification. Users of the libraries (in
 their own repositories): modem programs, SDR receivers (decoding), an
 AX.25 / IP / IRC stack.
