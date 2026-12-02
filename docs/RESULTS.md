@@ -294,3 +294,28 @@ Over real SpeedX audio (`tests/test_link_audio.cpp`) every transfer still arrive
 12 dB 8 kB both ways in 36 s, 3 dB with fading 2 kB in 49 s, −7 dB 400 bytes in 77 s;
 with incremental redundancy 8 kB at 9 dB under fading in 80 s (44 of 44 increments
 completed their codeword).
+
+## Live: streaming receiver and stations (X6) — 2026-12-02
+
+`tests/test_live.cpp`: two station cores (`src/live`) in simulated time, each hearing a
+continuous stream in 10 ms blocks — noise always on (its level set by the SNR in 2.5 kHz
+against an OFDM burst's power) plus the other station's bursts through the simulator,
+half duplex. So bursts are found as they begin, decoded once at their end, and answered
+within the live ACK gap (0.5 s).
+
+| Case | Result |
+|---|---|
+| streaming receiver: OFDM data, OFDM ACK, floor data (3 codewords and 1), floor ACK, 1 s of noise between | 5 of 5 heard, each once; end times exact; each reported at most 0.16 s after its end |
+| 12 dB, 3 kB and 1 kB both ways | 36 s, 9 bursts (the first CALLs of the two stations collide: 3 timeouts) |
+| 3 dB, mid-latitude moderate fading, 1.5 kB | 53 s, 10 bursts |
+| −7 dB, 300 bytes over the floor levels | 56 s, 8 bursts, no timeouts |
+
+CPU: the streaming receiver on noise takes 24 % of one core with the floor levels on
+(8 % without). Found on the way: the carrier sense's noise floor started near zero and
+learned the silence of a station's own transmissions, so a station could think the
+channel busy for half a minute; a floor preamble could be taken for a longer one of
+another level (now each level's peak is placed by its gain, the levels compared by how
+well the preamble fits: coherence, at least 0.35), and a look that saw only part of a
+long preamble could take it for a shorter one and hide the right one (pending bursts now
+told apart by level and kind); the floor preamble search summed every comb again (now
+running sums, and only preambles ending in the newest audio).

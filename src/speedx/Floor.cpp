@@ -31,6 +31,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 
 #include "Common.h"
 #include "Ldpc.h"
@@ -50,6 +51,7 @@ const double kCoarseStep = 12.5;  // Hz
 const int kFine = 5;              // fine offsets -5..5 x 1.25 Hz
 const double kFineStep = 1.25;    // Hz
 const double kMinGain = 30, kMinShare = 4;
+const double kMinCoherence = 0.35;  // (a real preamble: about 0.6 even at -15 dB; part of another burst: less)
 const int kZ = 64;
 
 int symbolLength() { return hf2750().fftSize + hf2750().cpNormal; }
@@ -759,7 +761,15 @@ struct FloorDemodulator::Impl {
 FloorDemodulator::FloorDemodulator() : impl_(new Impl()) {}
 FloorDemodulator::~FloorDemodulator() {}
 
-std::vector<Burst> FloorDemodulator::receive(const Audio& x) const {
+std::vector<Burst> FloorDemodulator::receive(const Audio& x) const { return run(x, 0, 0); }
+
+std::vector<FloorDetection> FloorDemodulator::detect(const Audio& x, double newSeconds) const {
+    std::vector<FloorDetection> d;
+    run(x, &d, static_cast<long>(newSeconds * hf2750().rate));
+    return d;
+}
+
+std::vector<Burst> FloorDemodulator::run(const Audio& x, std::vector<FloorDetection>* only, long newSamples) const {
     const Profile& p = hf2750();
     const int N = p.fftSize, T = symbolLength();
     std::vector<Burst> found;
@@ -783,6 +793,7 @@ std::vector<Burst> FloorDemodulator::receive(const Audio& x) const {
         double offset, gain;
         int level;
         bool isShort;
+        double coherence;  // |S|^2 / (Np x the energy): 1 when every symbol of the preamble fits
     };
     std::vector<Cand> cands;
     std::vector<Cx> c(Lb);
@@ -807,14 +818,31 @@ std::vector<Burst> FloorDemodulator::receive(const Audio& x) const {
         if (v.empty()) continue;
         std::nth_element(v.begin(), v.begin() + static_cast<long>(v.size() / 2), v.end());
         const double sigma2 = std::max(v[v.size() / 2] / std::log(2.0), top * 1e-9);
+        // the energy of every preamble-long comb (t, t + T, ... t + (Np - 1) T), by a running sum per Np
+        std::map<int, std::vector<double> > comb;
+        for (std::size_t li = 0; li < levels.size(); ++li) {
+            const int Np = levels[li].preamble;
+            if (comb.count(Np)) continue;
+            std::vector<double>& E = comb[Np];
+            E.assign(static_cast<std::size_t>(len), 0.0);
+            for (long t = len - 1; t >= 0; --t) {
+                double v = e2[static_cast<std::size_t>(t)];
+                if (t + T < len) v += E[static_cast<std::size_t>(t + T)];
+                if (t + static_cast<long>(Np) * T < len) v -= e2[static_cast<std::size_t>(t + static_cast<long>(Np) * T)];
+                E[static_cast<std::size_t>(t)] = v;
+            }
+        }
         for (std::size_t li = 0; li < 2 * levels.size(); ++li) {
             const FloorLevel& lv = levels[li % levels.size()];
             const bool isShort = li >= levels.size();
             const int Np = lv.preamble;
             const std::vector<int> signs = signsOf(lv, isShort);
-            for (long t = 0; t + static_cast<long>(Np - 1) * T < len; t += 2) {
-                double E = 0;
-                for (int j = 0; j < Np; ++j) E += e2[static_cast<std::size_t>(t + static_cast<long>(j) * T)];
+            const std::vector<double>& comb_ = comb[Np];
+            // only preambles that end in the newest part (newSamples; 0: anywhere)
+            long t0 = 0;
+            if (newSamples > 0) t0 = std::max(0L, len - static_cast<long>(Np) * T - newSamples);
+            for (long t = t0; t + static_cast<long>(Np - 1) * T < len; t += 2) {
+                const double E = comb_[static_cast<std::size_t>(t)];
                 if (E < 1.5 * Np * sigma2) continue;
                 double best = 0, bestF = 0;
                 for (int f = -kFine; f <= kFine; ++f) {
@@ -828,22 +856,46 @@ std::vector<Burst> FloorDemodulator::receive(const Audio& x) const {
                     if (g > best) best = g, bestF = f * kFineStep;
                 }
                 const double gain = best / (Np * sigma2);
-                if (gain >= kMinGain && best / E >= kMinShare) {
-                    Cand cd = {t, fk + bestF, gain, static_cast<int>(li % levels.size()), isShort};
+                if (gain >= kMinGain && best / E >= kMinShare && best / (E * Np) >= kMinCoherence) {
+                    Cand cd = {t, fk + bestF, gain, static_cast<int>(li % levels.size()), isShort, best / (E * Np)};
                     cands.push_back(cd);
                 }
             }
         }
     }
-    // the strongest candidates first; each one silences every other within a preamble of it
+    // two steps: (1) each hypothesis' (level, data or short) peaks by gain - the exact timing and offset;
+    // (2) among those peaks the best-fitting preamble first (by coherence, not gain: a longer preamble only
+    // partly there - another level's burst - can gather more energy than the right one); each one silences
+    // every other within a preamble of it
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.gain > b.gain; });
-    std::vector<Cand> chosen;
+    std::vector<Cand> peaks;
     for (std::size_t i = 0; i < cands.size(); ++i) {
         bool near = false;
-        for (std::size_t j = 0; j < chosen.size() && !near; ++j) near = std::labs(chosen[j].tau - cands[i].tau) < static_cast<long>(maxNp) * T;
-        if (!near) chosen.push_back(cands[i]);
+        const long span = static_cast<long>(levels[static_cast<std::size_t>(cands[i].level)].preamble) * T;
+        for (std::size_t j = 0; j < peaks.size() && !near; ++j)
+            near = peaks[j].level == cands[i].level && peaks[j].isShort == cands[i].isShort && std::labs(peaks[j].tau - cands[i].tau) < span;
+        if (!near) peaks.push_back(cands[i]);
+    }
+    std::sort(peaks.begin(), peaks.end(), [](const Cand& a, const Cand& b) { return a.coherence > b.coherence; });
+    std::vector<Cand> chosen;
+    for (std::size_t i = 0; i < peaks.size(); ++i) {
+        bool near = false;
+        for (std::size_t j = 0; j < chosen.size() && !near; ++j) near = std::labs(chosen[j].tau - peaks[i].tau) < static_cast<long>(maxNp) * T;
+        if (!near) chosen.push_back(peaks[i]);
     }
     std::sort(chosen.begin(), chosen.end(), [](const Cand& a, const Cand& b) { return a.tau < b.tau; });
+    if (only) {
+        for (std::size_t i = 0; i < chosen.size(); ++i) {
+            FloorDetection d;
+            d.when = static_cast<double>(chosen[i].tau - p.cpNormal) / p.rate;
+            d.level = levels[static_cast<std::size_t>(chosen[i].level)].number;
+            d.isShort = chosen[i].isShort;
+            d.offsetHz = chosen[i].offset;
+            d.gain = chosen[i].gain;
+            only->push_back(d);
+        }
+        return found;
+    }
     long busyUntil = -1;
     for (std::size_t i = 0; i < chosen.size(); ++i) {
         if (chosen[i].tau < busyUntil) continue;

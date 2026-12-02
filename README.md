@@ -47,8 +47,35 @@ make
 make test
 ```
 
-`make` builds the libraries (`build/lib`) and the tools (`bin`); `make test` runs every
-test (about 2 minutes). AX25Toolkit is a submodule used only by `tests/test_ax25.cpp`.
+`make` builds the libraries (`build/lib`), `bin/speedx` and the tools (`bin`);
+`make test` runs every test; `sudo make install` puts `speedx` in /usr/local/bin. AX25Toolkit is a submodule used only by `tests/test_ax25.cpp`.
+
+## On air: the speedx program
+
+`speedx` runs SpeedX on a transceiver's sound card (any radio: audio in and out, PTT by
+a serial line, CAT or VOX) and offers it to other programs as a KISS TNC:
+
+```bash
+speedx devices
+```
+
+```bash
+speedx run --callsign N0CALL --input "USB Audio CODEC" --output "USB Audio CODEC" --ptt rts:/dev/ttyUSB0 --save
+```
+
+```bash
+speedx decode recording.wav
+```
+
+`run` listens all the time, decodes each burst as soon as it ends, answers within its
+ACK gap, and serves KISS on TCP (`kiss_port`, default 8001 on 127.0.0.1) and, with
+`--kiss_pty yes`, on a pseudo-terminal linked at `/tmp/speedx-kiss` — so AX.25 programs
+(AX25Toolkit's `ax25tnc` and `bbs`, Linux `kissattach`, APRS clients) work over it. A
+status line every 10 s shows the stations, their rate and SNR. Settings live in
+`~/.config/speedx/speedx.ini` (`speedx config` prints them, `--save` writes them,
+`speedx help` lists them); nothing is sent without a callsign. `--for SECONDS` stops it
+after a while. PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to
+invert), `civ:PORT[:ADDR[:BAUD]]` (Icom), `yaesu:PORT[:BAUD]`, `kenwood:PORT[:BAUD]`.
 
 ## Libraries
 
@@ -57,6 +84,9 @@ test (about 2 minutes). AX25Toolkit is a submodule used only by `tests/test_ax25
 | [`libspeedx`](src/speedx/README.md) | the physical layer: LDPC, OFDM and floor bursts, short bursts, IR-HARQ, FFT |
 | [`libspeedx-link`](src/link/README.md) | the link layer and the KISS TNC |
 | [`libspeedx-sim`](src/sim/README.md) | the HF channel simulator |
+| [`libspeedx-live`](src/live/README.md) | SpeedX on a running radio: the streaming receiver, the station |
+| [`libspeedx-radio`](src/radio/README.md) | the path to the air: sound-card link, PTT (serial lines, Icom CI-V, Yaesu, Kenwood, VOX) |
+| [`libspeedx-audio`](src/audio/README.md) | sound in and out (CoreAudio, ALSA), device lists, WAV / FLAC reading |
 
 ## Tools
 

@@ -80,14 +80,28 @@ public:
     static double netRate(const FloorLevel& l, int codewords);
 };
 
+// A floor preamble found (detect()): where it starts, which level, data or short.
+struct FloorDetection {
+    FloorDetection() : when(0), level(0), isShort(false), offsetHz(0), gain(0) {}
+    double when;      // seconds from the start of the audio given (the first preamble symbol's prefix)
+    int level;
+    bool isShort;
+    double offsetHz;
+    double gain;      // the preamble's coherent gain over the noise
+};
+
 class FloorDemodulator {
 public:
     FloorDemodulator();
     ~FloorDemodulator();
     // Every floor burst in x (48 kHz audio), in order.
     std::vector<Burst> receive(const Audio& x) const;
+    // Only the preambles in x (no decoding: for a receiver that waits for each burst's end); with
+    // newSeconds > 0, only those ending in x's last newSeconds (what earlier looks could not see).
+    std::vector<FloorDetection> detect(const Audio& x, double newSeconds = 0) const;
 
 private:
+    std::vector<Burst> run(const Audio& x, std::vector<FloorDetection>* only, long newSamples) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
