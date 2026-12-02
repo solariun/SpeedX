@@ -1,7 +1,9 @@
 # SpeedX — an open high-speed data protocol for amateur radio
 
 **Design and specification, version 0.2 (2026-12-02).** Approved design (2026-12-01);
-§3.2a, §5.2 and the measurements describe what is built.
+§3.2a, §5.2 and the measurements describe what is built; §3.2-§3.4, §4 and §5-§5.1 are the
+original design, and where they differ from what was built (the preambles, the header,
+the pilot density, the levels, PAPR, ACK contents, SSIDs) SPEC.md §11 lists how.
 
 **The bit-exact specification is [SPEC.md](SPEC.md)**: everything a second implementation
 needs, from the code (where the two differ, SPEC.md and the code win; SPEC.md §11 lists
@@ -249,7 +251,7 @@ frees every slot below `expect` and every slot the bitmap marks; the rest of the
 slots go again first. A sender keeps at most 64 slots in flight.
 
 **Incremental redundancy.** Every level sends a codeword's first n bits of its rate-1/4
-mother codeword (63-64 columns of z bits, read as a circle); a data codeword's
+mother codeword (64 columns of z bits, read as a circle); a data codeword's
 sequence byte is its first slot's number & 0xFF, so the same slots make the same
 codeword. When an ACK reports codewords of the last data burst missing, the next data
 burst to that station carries header flag bit 2 (`kIncrement`) and starts with all of
@@ -265,7 +267,10 @@ next. After a timeout, or a change of LDPC size, the slots go again as new codew
 **Broadcasts**: a codeword holds entries [length 2 bytes, bit 15: continues in the next
 codeword][bytes]; entries never cross codewords; a datagram ends in the burst it starts
 in (the burst grows past its usual length for it, up to 63 codewords). Sent at F4 by
-default, never answered.
+default on HF-2750 (the engine's `broadcastRung`; other profiles: OFDM level 6 in the
+engine, level 2 in the live program), never answered. A receiver that loses a codeword
+drops the first entry of the next one (it may be the tail of a datagram whose start
+was lost: entries do not say they continue one).
 
 **Rate**: per peer, the fastest rung of the ladder (F0-F4, OFDM 3-14) whose measured
 threshold plus a margin is at most the SNR the peer last reported; the margin starts at
@@ -286,7 +291,7 @@ Then a gap of ackGap + one slot time (ACKs always go first), then p-persistence 
 slot time with p = min((P + 1) / 256, 1 / the stations heard in the last minute,
 itself included). A data burst without its ACK by burst end + ackGap + answer +
 `ackGrace` (0.6 s) backs off 0..(4 x 2^retries) slots (retries capped at 5 for the
-range); after `maxRetries` (20) in a row the peer's queue is dropped. A station that
+range); on the 21st in a row (more than `maxRetries`, 20) the peer's queue is dropped. A station that
 has just sent an ACK may start its own data `ackGap` after it without contending (the
 other station is still in its gap and hears it begin). Bursts are at most 4 s of data,
 8 s while no third station has been heard for a minute.
@@ -294,7 +299,8 @@ other station is still in its gap and hears it begin). Bursts are at most 4 s of
 **Sessions.** Data goes to a station only within a session; broadcasts need none.
 Sending to a station without one opens it: a **CALL** (control, short burst) carrying a
 session id (1-255, random) and the caller's callsign; the callee answers **ACCEPT**
-`ackGap` after it, as the CALL came (the same floor level, or OFDM), with the same
+`ackGap` after it, by the ACK's rule (the CALL's floor level, or faster when it was heard
+well, or OFDM), with the same
 session id, its own callsign and the SNR it heard the CALL at — the first data burst's
 rate comes from it. A CALL is sent at the floor level the rate would choose for that
 station (F4 when nothing is known; OFDM if the rung is OFDM); each unanswered CALL adds

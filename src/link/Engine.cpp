@@ -779,20 +779,31 @@ void Engine::onAck(const Rx& rx, double now) {
 
 void Engine::onBroadcast(const Rx& rx) {
     std::vector<std::uint8_t> partial;
-    bool inPiece = false;
+    bool inPiece = false, afterLoss = false;
     for (std::size_t i = 0; i < rx.burst.codewords.size(); ++i) {
         const speedx::Codeword& cw = rx.burst.codewords[i];
         if (!cw.ok) {
             inPiece = false;
+            afterLoss = true;
             partial.clear();
             continue;
         }
         std::size_t at = 0;
+        // after a lost codeword this one's first entry may be the tail of a datagram whose start was lost
+        // (an entry does not say it continues one): drop it, and the rest of that datagram, unseen
+        bool dropping = afterLoss;
+        afterLoss = false;
         while (at + 2 <= cw.data.size()) {
             const unsigned len = (static_cast<unsigned>(cw.data[at]) << 8) | cw.data[at + 1];
             const std::size_t n = len & 0x7FFF;
             at += 2;
             if (n == 0 || at + n > cw.data.size()) break;
+            if (dropping) {
+                at += n;
+                dropping = false;
+                if (len & 0x8000) afterLoss = true;  // (it goes on into the next codeword: drop that piece too)
+                continue;
+            }
             if (!inPiece) partial.clear();
             partial.insert(partial.end(), cw.data.begin() + static_cast<long>(at), cw.data.begin() + static_cast<long>(at + n));
             at += n;

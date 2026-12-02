@@ -7,7 +7,7 @@
 //
 //  What this file does
 //  -------------------
-//  SpeedX's LDPC code family (docs/SPEEDX.md §4): one rate-compatible,
+//  SpeedX's LDPC code family (docs/PROTOCOL.md §4): one rate-compatible,
 //  quasi-cyclic code of our own design, "Raptor-like":
 //
 //      columns:  0..15 information (0 and 1 never sent)  16..19 core parity

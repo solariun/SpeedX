@@ -7,7 +7,7 @@
 //
 //  What this file does
 //  -------------------
-//  One station's SpeedX link layer (docs/SPEEDX.md §5, §5.1), as a machine
+//  One station's SpeedX link layer (docs/PROTOCOL.md §5, §5.1), as a machine
 //  driven by its caller's clock: no threads, no audio, so it runs the same
 //  on a radio, in a simulation of many stations, or in a test.
 //
@@ -27,7 +27,8 @@
 //    Rate: per peer, the fastest rung (src/link/Ladder.h) whose threshold
 //    plus a margin fits the SNR the peer reported (until it has: the SNR we
 //    hear it at, or F4 as if 3 dB above it); the margin falls 0.5 dB on each clean burst and
-//    rises on losses (1 dB) and timeouts (2 dB), within 1-12 dB.
+//    rises on losses (0.75 dB, 1.5 dB when a third or more of the burst was lost) and
+//    timeouts (2 dB), within 1-12 dB.
 //
 //    Channel access (many stations on one channel): listen before talk
 //    (the receiver's carrier sense and every burst heard: a data burst

@@ -7,7 +7,7 @@
 //
 //  What this file does
 //  -------------------
-//  SpeedX bursts as 48 kHz USB audio (docs/SPEEDX.md §3), profile HF-2750:
+//  SpeedX bursts as 48 kHz USB audio (docs/PROTOCOL.md §3), profile HF-2750:
 //  50 Hz carrier spacing (FFT 960), 54 carriers from 200 to 2850 Hz, a cyclic
 //  prefix of 5 ms (2.5 ms on the fastest levels).  A burst is
 //

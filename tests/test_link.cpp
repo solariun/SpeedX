@@ -357,6 +357,43 @@ int main() {
               "30 dB: from F4 the rate climbs to the top rungs", std::string("ended at ") + (pi.empty() ? "?" : sxlink::ladder()[static_cast<std::size_t>(pi[0].rung)].name) + ", " +
                   std::to_string(static_cast<int>(a.now)) + " s for 60 kB");
     }
+    // ---- a broadcast whose middle codeword was lost: its tail is not delivered as a datagram
+    {
+        sxlink::Engine::Config c;
+        c.callsign = "N9RX";
+        sxlink::Engine e(c);
+        std::vector<std::vector<std::uint8_t> > got;
+        e.setDeliver([&got](unsigned, const std::vector<std::uint8_t>& d, bool) { got.push_back(d); });
+        auto entry = [](std::vector<std::uint8_t>& cw, std::size_t n, std::uint8_t fill, bool more) {
+            cw.push_back(static_cast<std::uint8_t>((n >> 8) | (more ? 0x80 : 0)));
+            cw.push_back(static_cast<std::uint8_t>(n));
+            cw.insert(cw.end(), n, fill);
+        };
+        sxlink::Rx rx;
+        rx.end = 1;
+        rx.burst.headerOk = true;
+        rx.burst.header.flags = sxlink::kBroadcast;
+        rx.burst.header.source = 0x321;
+        rx.burst.header.destination = 0xFFF;
+        rx.burst.header.level = 7;
+        speedx::Codeword a, b, d;
+        entry(a.data, 20, 1, false);   // a whole datagram
+        entry(a.data, 30, 2, true);    // the start of one that goes on...
+        entry(b.data, 30, 2, true);    // ... through the codeword that is lost ...
+        entry(d.data, 10, 2, false);   // ... and ends here
+        entry(d.data, 15, 3, false);   // then a whole one
+        a.ok = d.ok = true;
+        b.ok = false;
+        b.data.clear();
+        rx.burst.codewords.push_back(a);
+        rx.burst.codewords.push_back(b);
+        rx.burst.codewords.push_back(d);
+        rx.burst.header.codewords = 3;
+        e.heard(rx, 1);
+        check(got.size() == 2 && got[0] == std::vector<std::uint8_t>(20, 1) && got[1] == std::vector<std::uint8_t>(15, 3),
+              "broadcast with a lost middle codeword: the datagram it cut is dropped, never delivered truncated; the others arrive",
+              std::to_string(got.size()) + " delivered");
+    }
     // ---- broadcasts
     {
         Air a(3, 10, 9);

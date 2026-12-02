@@ -20,7 +20,7 @@ namespace sxlink {
 namespace {
 
 const std::vector<Rung>& hfLadder() {
-    // thresholds: the floor's from docs/SPEEDX-RESULTS.md (X3b, 90 % or more), the OFDM levels' from
+    // thresholds: the floor's from docs/RESULTS.md (X3b, 90 % or more), the OFDM levels' from
     // tests/test_ofdm.cpp's targets less their 3 dB margin
     static const std::vector<Rung> v = {
         {true, 0, -14.0, 1, true, "F0 BPSK 1/48"},   {true, 1, -12.0, 1, true, "F1 BPSK 1/24"},

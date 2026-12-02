@@ -7,7 +7,7 @@
 //
 //  What this file does
 //  -------------------
-//  SpeedX as a KISS TNC (docs/SPEEDX.md §5.1), so every AX.25 program
+//  SpeedX as a KISS TNC (docs/PROTOCOL.md §5.1), so every AX.25 program
 //  (AX25Toolkit, Linux kissattach, Direwolf clients, APRS software) uses it
 //  unchanged:
 //    - the KISS framing (FEND / FESC, port and command nibbles) and a
