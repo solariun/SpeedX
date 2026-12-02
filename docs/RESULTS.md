@@ -272,3 +272,25 @@ codewords); on, increments at the data's rung; on, increments up to 2 rungs fast
 again, so they gain only where a plain resend would fail too, and they keep new data
 waiting; sent faster they are shorter, and of the 332 sent faster, 307 completed their
 codeword (the others went again). Faster increments are the default.
+
+## Sessions: the connect handshake (X4) — 2026-12-02
+
+`tests/test_link.cpp` on the model of the air (stations in 10 ms steps, half duplex,
+collisions, each codeword and short burst arriving with a probability from its measured
+threshold).
+
+| Case | Result |
+|---|---|
+| both stations call at once, 15 dB | one session (1 CALL heard and accepted), callsigns learned both ways, data both ways in 7 s |
+| the receiver restarts after 40 of 120 datagrams, 12 dB | RESET, a new session; all 120 delivered in order (none twice in this run); 79 s |
+| the sender restarts and sends 3 kB more, 12 dB | a new session, no stall at old slot numbers, everything in order; 37 s |
+| BYE | the session closed on both sides |
+| −9 dB | the CALL walks down from F4 (3 CALLs) to F2; 600 bytes delivered over the floor in 208 s |
+| nobody answers | given up after 8 CALLs: 134 s (553 s before sessions, when data retries ran to 20) |
+| 15 kB each way at once, 12 dB | 98 s (80 s before sessions: the two first CALLs, sent at the same instant, collide) |
+| four stations, each 8 kB to the next at once | 81 s, no collisions, no timeouts (132 s before) |
+
+Over real SpeedX audio (`tests/test_link_audio.cpp`) every transfer still arrives whole:
+12 dB 8 kB both ways in 36 s, 3 dB with fading 2 kB in 49 s, −7 dB 400 bytes in 77 s;
+with incremental redundancy 8 kB at 9 dB under fading in 80 s (44 of 44 increments
+completed their codeword).
