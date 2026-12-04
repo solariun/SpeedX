@@ -501,8 +501,12 @@ headroom is the operator's drive setting, and 3 dB less drive costs 3 dB of SNR 
 fully quieted FM link (30 dB and up) does not miss: set the audio level so the radio's
 limiter has about 9 dB of headroom (its ALC / deviation limiter just not acting).
 The FM ladders (src/link/Ladder.cpp) take the thresholds measured here (FM-Voice: the
-6 dB column, so it stops at level 12; FM-Data: its own). Open: transmit power tilted
-towards the low carriers to even out the limiter's distortion after de-emphasis.
+6 dB column, so it stops at level 12; FM-Data: its own).
+
+Tried for the 6 dB limiter, did not help: the carriers' power tilted by |pre-emphasis|^-a
+(the same mean power), 12 bursts a point. Towards the low carriers it only hurts (level
+12 at 30 dB: a = 0.5 94 %, 0.75 59 %, 1 21 %; flat 100 %); towards the high ones as well
+(a = -0.25 100 %, -0.5 95 %); level 13 decodes with none. Flat stays.
 
 ### Other HF profiles (`hf2300`, `hf500`, `hf-robust`)
 
