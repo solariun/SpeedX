@@ -26,8 +26,8 @@ const std::vector<Rung>& hfLadder() {
         {true, 0, -14.0, 1, true, "F0 BPSK 1/48"},   {true, 1, -12.0, 1, true, "F1 BPSK 1/24"},
         {true, 2, -10.0, 1, true, "F2 BPSK 1/16"},   {true, 3, -5.0, 1, false, "F3 BPSK 1/6"},
         {true, 4, -1.5, 1, false, "F4 QPSK 1/4"},    {false, 3, 1.0, 1, false, "3 QPSK 1/3"},
-        {false, 4, 3.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 QPSK 2/3"},
-        {false, 6, 6.0, 1, false, "6 QPSK 3/4"},     {false, 7, 8.0, 4, false, "7 16QAM 1/2"},
+        {false, 4, 3.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 16QAM 1/3"},
+        {false, 6, 6.0, 1, false, "6 16QAM 2/5"},     {false, 7, 8.0, 4, false, "7 16QAM 1/2"},
         {false, 8, 10.0, 4, false, "8 16QAM 2/3"},   {false, 9, 12.0, 4, false, "9 16QAM 3/4"},
         {false, 10, 15.0, 4, false, "10 64QAM 2/3"}, {false, 11, 18.0, 4, false, "11 64QAM 3/4"},
         {false, 12, 21.0, 4, false, "12 64QAM 5/6"}, {false, 13, 25.0, 4, false, "13 256QAM 3/4"},
@@ -41,8 +41,8 @@ const std::vector<Rung>& hfLadder() {
 const std::vector<Rung>& fmVoiceLadder() {
     static const std::vector<Rung> v = {
         {false, 2, 0.0, 1, false, "2 BPSK 1/4"},     {false, 3, 5.0, 1, false, "3 QPSK 1/3"},
-        {false, 4, 5.0, 1, false, "4 QPSK 1/2"},     {false, 5, 10.0, 1, false, "5 QPSK 2/3"},
-        {false, 6, 10.0, 1, false, "6 QPSK 3/4"},    {false, 7, 10.0, 4, false, "7 16QAM 1/2"},
+        {false, 4, 5.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 16QAM 1/3"},
+        {false, 6, 10.0, 1, false, "6 16QAM 2/5"},   {false, 7, 10.0, 4, false, "7 16QAM 1/2"},
         {false, 8, 10.0, 4, false, "8 16QAM 2/3"},   {false, 9, 15.0, 4, false, "9 16QAM 3/4"},
         {false, 10, 20.0, 4, false, "10 64QAM 2/3"}, {false, 11, 20.0, 4, false, "11 64QAM 3/4"},
         {false, 12, 25.0, 4, false, "12 64QAM 5/6"},  // (256QAM never decodes through a 6 dB limiter)
@@ -53,11 +53,11 @@ const std::vector<Rung>& fmVoiceLadder() {
 const std::vector<Rung>& fmDataLadder() {
     static const std::vector<Rung> v = {
         {false, 2, 0.0, 1, false, "2 BPSK 1/4"},     {false, 3, 0.0, 1, false, "3 QPSK 1/3"},
-        {false, 4, 5.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 QPSK 2/3"},
-        {false, 6, 5.0, 1, false, "6 QPSK 3/4"},     {false, 7, 10.0, 4, false, "7 16QAM 1/2"},
-        {false, 8, 10.0, 4, false, "8 16QAM 2/3"},   {false, 9, 12.0, 4, false, "9 16QAM 3/4"},
-        {false, 10, 15.0, 4, false, "10 64QAM 2/3"}, {false, 11, 17.0, 4, false, "11 64QAM 3/4"},
-        {false, 12, 20.0, 4, false, "12 64QAM 5/6"}, {false, 13, 23.0, 4, false, "13 256QAM 3/4"},
+        {false, 4, 5.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 16QAM 1/3"},
+        {false, 6, 5.0, 1, false, "6 16QAM 2/5"},    {false, 7, 10.0, 4, false, "7 16QAM 1/2"},
+        {false, 8, 10.0, 4, false, "8 16QAM 2/3"},   {false, 9, 10.0, 4, false, "9 16QAM 3/4"},
+        {false, 10, 15.0, 4, false, "10 64QAM 2/3"}, {false, 11, 15.0, 4, false, "11 64QAM 3/4"},
+        {false, 12, 20.0, 4, false, "12 64QAM 5/6"}, {false, 13, 20.0, 4, false, "13 256QAM 3/4"},
         {false, 14, 25.0, 4, false, "14 256QAM 7/8"},
     };
     return v;
@@ -68,8 +68,8 @@ const std::vector<Rung>& fmDataLadder() {
 const std::vector<Rung>& sdrLadder() {
     static const std::vector<Rung> v = {
         {false, 2, 0.0, 1, false, "2 BPSK 1/4"},     {false, 3, 5.0, 1, false, "3 QPSK 1/3"},
-        {false, 4, 5.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 QPSK 2/3"},
-        {false, 6, 5.0, 1, false, "6 QPSK 3/4"},     {false, 7, 10.0, 4, false, "7 16QAM 1/2"},
+        {false, 4, 5.0, 1, false, "4 QPSK 1/2"},     {false, 5, 5.0, 1, false, "5 16QAM 1/3"},
+        {false, 6, 5.0, 1, false, "6 16QAM 2/5"},     {false, 7, 10.0, 4, false, "7 16QAM 1/2"},
         {false, 8, 10.0, 4, false, "8 16QAM 2/3"},   {false, 9, 15.0, 4, false, "9 16QAM 3/4"},
         {false, 10, 15.0, 4, false, "10 64QAM 2/3"}, {false, 11, 20.0, 4, false, "11 64QAM 3/4"},
         {false, 12, 20.0, 4, false, "12 64QAM 5/6"}, {false, 13, 25.0, 4, false, "13 256QAM 3/4"},
@@ -108,8 +108,8 @@ const std::vector<Rung>& hfRobustLadder() {
 const std::vector<Rung>& hf500Ladder() {
     static const std::vector<Rung> v = {
         {false, 2, -3.0, 1, false, "2 BPSK 1/4"},    {false, 3, 0.0, 1, false, "3 QPSK 1/3"},
-        {false, 4, 0.0, 1, false, "4 QPSK 1/2"},     {false, 5, 0.0, 1, false, "5 QPSK 2/3"},
-        {false, 6, 0.0, 1, false, "6 QPSK 3/4"},     {false, 7, 5.0, 4, false, "7 16QAM 1/2"},
+        {false, 4, 0.0, 1, false, "4 QPSK 1/2"},     {false, 5, 0.0, 1, false, "5 16QAM 1/3"},
+        {false, 6, 5.0, 1, false, "6 16QAM 2/5"},     {false, 7, 5.0, 4, false, "7 16QAM 1/2"},
         {false, 8, 5.0, 4, false, "8 16QAM 2/3"},    {false, 9, 10.0, 4, false, "9 16QAM 3/4"},
         {false, 10, 10.0, 4, false, "10 64QAM 2/3"}, {false, 11, 10.0, 4, false, "11 64QAM 3/4"},
         {false, 12, 15.0, 4, false, "12 64QAM 5/6"}, {false, 13, 20.0, 4, false, "13 256QAM 3/4"},

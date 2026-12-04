@@ -11,7 +11,7 @@ licence; the protocol specification is CC BY 4.0, so anyone may implement it.
   Incremental redundancy: a codeword that fails is completed with new parity.
   Other profiles: **HF-2300** (narrower filters, up to 11 kbps), **HF-500** (a 500 Hz
   slot, up to 1.4 kbps), **HF-Robust** (NVIS and disturbed paths: 7 ms of delay spread),
-  **FM-Voice** (an FM radio's microphone and speaker, up to 8.6-12 kbps)
+  **FM-Voice** (an FM radio's microphone and speaker, up to 9.3-12.9 kbps)
   and **FM-Data** (its 9600 data port, up to 28 kbps), and **SDR-25/50/100**
   (complex baseband for an SDR, up to 114 / 226 / 385 kbps) — measured in
   [docs/RESULTS.md](docs/RESULTS.md).
@@ -37,9 +37,11 @@ Measured on the simulator (net bits per second while sending; [docs/RESULTS.md](
 | −10 dB | 97 | 73 |
 | −5 dB | 229 | 210 |
 | 0 dB | 745 | 543 |
-| 10 dB | 4,040 | 1,705 |
-| 20 dB | 9,249 | 5,189 |
-| 30 dB | 13,022 | 7,257 |
+| 5 dB | 2,131 | 961 |
+| 10 dB | 4,376 | 2,290 |
+| 15 dB | 6,622 | 3,765 |
+| 20 dB | 9,249 | 5,467 |
+| 30 dB | 13,022 | 10,397 |
 
 ## Build
 

@@ -61,7 +61,7 @@ struct Profile {
 };
 // HF through an SSB transceiver: 54 carriers 50 Hz apart, 200-2900 Hz, 5 ms prefix.
 const Profile& hf2750();
-// An FM transceiver's microphone and speaker: 32 carriers 75 Hz apart, 450-2850 Hz, 1 ms prefix
+// An FM transceiver's microphone and speaker: 34 carriers 75 Hz apart, 450-3000 Hz, 1 ms prefix
 // (FM has no multipath worth a longer one); the channel estimate absorbs pre- and de-emphasis.
 const Profile& fmVoice();
 // An FM transceiver's 9600 data port (flat audio): 55 carriers 100 Hz apart, 300-5800 Hz, 1 ms prefix.

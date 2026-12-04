@@ -222,6 +222,97 @@ How the floor got there (each step measured):
 6. **Tried, did not help:** pilots boosted 1.5-2.5x, shorter or longer channel windows,
    five decision-directed passes instead of two.
 
+## Closing the fading gap: HF-2750 against VARA HF everywhere (X3c) — 2026-12-04
+
+Until now SpeedX was behind VARA HF at 10 and 15 dB under mid-latitude moderate fading
+(0.87x and 0.79x, 32 bursts a point). Three changes, each measured, and every point of
+the comparison measured again: `tools/speedx-curve`, the channels and filter of X3,
+**96 bursts a point** (3 seeds x 32), net bits per second while sending.
+
+1. **The common phase against a tracked reference.** Each data symbol's common phase was
+   measured from its pilots against P2's channel, the start of the burst. Under 0.5 Hz
+   fading the channel no longer looks like P2 within a second, the estimate turns to
+   noise and jitters symbol to symbol, and the per-carrier interpolation of the pilots
+   cannot follow it. Now each pilot carrier's reference is the mean of its last two
+   corrected pilots. Level 7 at 10 dB: 44 % to 62 % of codewords; at 15 dB 84 % to 98 %.
+   (No correction at all: 55 % and 81 %.) Whole bursts were being lost: the header was
+   found every time, both codewords failed together.
+2. **Levels 5 and 6: 16QAM at a low rate instead of QPSK at a high one.** Equal-rate pairs
+   measured under fading (96 bursts) and on noise: above 2 bits a cell the order makes no
+   difference (16QAM 2/3 = 64QAM 4/9, 16QAM 3/4 = 64QAM 1/2, 64QAM 2/3 = 256QAM 1/2);
+   below it the lower rate wins under fading: 16QAM 1/3 93 % against QPSK 2/3 85 % at 10
+   dB, 16QAM 3/8 84 % against QPSK 3/4 74 %, the same on noise. Level 5 is now 16QAM 1/3
+   (the same 1.33 bits a cell as QPSK 2/3), level 6 **16QAM 2/5** (1.6 bits a cell, filling
+   the gap between 1.33 and 2.0 where 10 dB under fading falls): 10 dB fading 1,817 ->
+   2,290 bps. Cost: on noise at 5 dB the best is level 5's 2,131 instead of QPSK 3/4's
+   2,269 (-6 %). (16QAM 1/4 for level 4: no better under fading, worse on noise: kept QPSK.)
+3. **Decision-directed estimation when every codeword fails.** A failed codeword's bits
+   whose LDPC posterior is beyond +-4 count as known cells too, so the second channel
+   estimate runs even when nothing decoded. About +1 %: what is still lost is lost in
+   fades too deep for the level, not in the estimate.
+
+### Noise only (AWGN), every level
+
+| Level | -5 dB | 0 dB | 5 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|
+| 2 BPSK 1/4 | 0 | 379 (97 %) | 391 | 391 | 391 | 391 | 391 | 391 |
+| 3 QPSK 1/3 | 0 | 642 (61 %) | 1,056 | 1,056 | 1,056 | 1,056 | 1,056 | 1,056 |
+| 4 QPSK 1/2 | 0 | 0 | 1,597 | 1,600 | 1,600 | 1,600 | 1,600 | 1,600 |
+| 5 16QAM 1/3 | 0 | 0 | 2,131 | 2,134 | 2,134 | 2,134 | 2,134 | 2,134 |
+| 6 16QAM 2/5 | 0 | 0 | 1,280 (50 %) | 2,560 | 2,560 | 2,560 | 2,560 | 2,560 |
+| 7 16QAM 1/2 | 0 | 0 | 0 | 3,265 | 3,265 | 3,265 | 3,265 | 3,265 |
+| 8 16QAM 2/3 | 0 | 0 | 0 | 4,376 (99 %) | 4,407 | 4,407 | 4,407 | 4,407 |
+| 9 16QAM 3/4 | 0 | 0 | 0 | 153 (3 %) | 4,897 | 4,897 | 4,897 | 4,897 |
+| 10 64QAM 2/3 | 0 | 0 | 0 | 0 | 6,622 (99 %) | 6,678 | 6,678 | 6,678 |
+| 11 64QAM 3/4 | 0 | 0 | 0 | 0 | 62 (1 %) | 7,413 | 7,413 | 7,413 |
+| 12 64QAM 5/6 | 0 | 0 | 0 | 0 | 0 | 9,249 | 9,249 | 9,249 |
+| 13 256QAM 3/4 | 0 | 0 | 0 | 0 | 0 | 346 (3 %) | 11,059 | 11,059 |
+| 14 256QAM 7/8 | 0 | 0 | 0 | 0 | 0 | 0 | 13,008 | 13,022 |
+
+### ITU-R F.1487 mid-latitude moderate, every level
+
+| Level | -5 dB | 0 dB | 5 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|---|
+| 2 BPSK 1/4 | 12 (3 %) | 175 (45 %) | 358 (92 %) | 379 (97 %) | 391 | 387 (99 %) | 391 | 391 |
+| 3 QPSK 1/3 | 0 | 121 (12 %) | 961 (91 %) | 1,023 (97 %) | 1,056 | 1,056 | 1,056 | 1,056 |
+| 4 QPSK 1/2 | 0 | 20 (1 %) | 817 (51 %) | 1,563 (98 %) | 1,600 | 1,600 | 1,600 | 1,600 |
+| 5 16QAM 1/3 | 0 | 0 | 543 (25 %) | 2,115 (99 %) | 2,134 | 2,134 | 2,134 | 2,134 |
+| 6 16QAM 2/5 | 0 | 0 | 447 (17 %) | 2,290 (90 %) | 2,560 | 2,560 | 2,560 | 2,560 |
+| 7 16QAM 1/2 | 0 | 0 | 17 (1 %) | 1,819 (56 %) | 3,265 | 3,231 (99 %) | 3,265 | 3,265 |
+| 8 16QAM 2/3 | 0 | 0 | 0 | 597 (14 %) | 3,765 (85 %) | 4,407 | 4,407 | 4,407 |
+| 9 16QAM 3/4 | 0 | 0 | 0 | 272 (6 %) | 3,095 (63 %) | 4,744 (97 %) | 4,897 | 4,897 |
+| 10 64QAM 2/3 | 0 | 0 | 0 | 0 | 751 (11 %) | 5,467 (82 %) | 6,608 (99 %) | 6,678 |
+| 11 64QAM 3/4 | 0 | 0 | 0 | 0 | 77 (1 %) | 3,336 (45 %) | 7,274 (98 %) | 7,413 |
+| 12 64QAM 5/6 | 0 | 0 | 0 | 0 | 0 | 1,707 (19 %) | 7,611 (82 %) | 9,167 (99 %) |
+| 13 256QAM 3/4 | 0 | 0 | 0 | 0 | 0 | 58 (1 %) | 4,161 (38 %) | 10,397 (94 %) |
+| 14 256QAM 7/8 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 2,713 (21 %) |
+
+### Against VARA HF, the best of SpeedX's levels (OFDM or floor, X3b) at each SNR
+
+| SNR | Noise: VARA HF | Noise: SpeedX | x | Fading: VARA HF | Fading: SpeedX | x |
+|---|---|---|---|---|---|---|
+| -12.5 dB | 18 | 60 (F1) | 3.3 | 5 | 19 (F0) | 3.8 |
+| -10 dB | 36 | 97 (F2) | 2.7 | 27 | 73 (F2) | 2.7 |
+| -7.5 dB | 84 | 115 (F3) | 1.37 | 36 | 89 (F2) | 2.5 |
+| -5 dB | 169 | 229 (F3) | 1.36 | 84 | 210 (F3) | 2.5 |
+| -2.5 dB | 169 | 636 (F4) | 3.8 | 148 | 229 (F3) | 1.55 |
+| 0 dB | 718 | 745 (F4) | 1.04 | 180 | 543 (F4) | 3.0 |
+| 5 dB | 1,661 | 2,131 (5) | 1.28 | 673 | 961 (3) | 1.43 |
+| 10 dB | 3,213 | 4,376 (8) | 1.36 | 1,963 | 2,290 (6) | **1.17** (was 0.87) |
+| 15 dB | 5,447 | 6,622 (10) | 1.22 | 3,213 | 3,765 (8) | **1.17** (was 0.79) |
+| 20 dB | 6,163 | 9,249 (12) | 1.50 | 3,316 | 5,467 (10) | 1.65 |
+| 25 dB | 6,163 (8,489 published) | 13,008 (14) | 2.11 (1.53) | 4,823 | 7,611 (12) | 1.58 |
+| 30 dB | 6,603 (8,489 published) | 13,022 (14) | 1.97 (1.53) | 4,823 | 10,397 (13) | 2.16 |
+
+**SpeedX HF-2750 is now ahead of VARA HF at every SNR measured, on noise and under
+fading**, from -12.5 to 30 dB; the smallest margin is 1.04x (0 dB on noise, F4 against
+VARA's 2300:8). Neither delivers at -15 dB under fading. Under fading the higher levels
+gained too (25 dB 6,111 -> 7,611; 30 dB 7,257 -> 10,397). The floor rows are X3b's (the
+floor receiver is unchanged). Caveats as before: VARA's figures are our re-implementation
+through the same simulator (its 32QAM top levels lose frames this simulator's VARA should
+not; the published 8,489 bps is shown beside them), and a rate while sending is not a
+throughput: ACKs, turnarounds and resends come on top for both (the link, X4).
+
 ## SpeedX link layer (X4) — 2026-12-02
 
 `tests/test_link.cpp` (a model of the air: stations in 10 ms steps, half duplex, carrier
@@ -374,6 +465,44 @@ Against VARA FM's published top rates: FM-Data 28,351 against wide 25,210 (1.12�
 FM-Voice 8,628 behind a 6 dB limiter (0.68× of narrow's 12,750), 12,138 behind a 9 dB
 one (0.95×). 256QAM does not survive a hard 6 dB limiter, so FM-Voice's ladder stops at
 level 12 (64QAM 5/6); a radio with more headroom would allow 13-14.
+
+### FM against VARA FM, re-measured — 2026-12-04
+
+FM-Voice now uses more of the voice path's band: **34 carriers 450-3000 Hz** (was 32,
+450-2850 Hz), the same 75 Hz spacing and 1 ms prefix on every level. Tried and dropped:
+- carriers below 450 Hz (from 375 Hz: 13,380 bps on long bursts behind a 9 dB limiter,
+  but level 12's short bursts failed behind a 6 dB one; from 300 Hz level 14 failed). The
+  radio limits after its pre-emphasis, so the clipping lands evenly on the pre-emphasised
+  signal and the receiver's de-emphasis lifts it most where the signal was cut most: the
+  lowest carriers have the worst signal to distortion;
+- a 0.5 or 0.75 ms short prefix on levels 12-14 (+1-4 %, but a few % of bursts lost at
+  25-30 dB to the tail of the emphasis and audio filters).
+
+Same paths as above, 32 bursts a point (2 seeds x 16), the best level delivering 90 % or
+more, with levels 5-6 now 16QAM 1/3 and 2/5:
+
+| SNR | FM-Voice, 6 dB limiter | FM-Voice, 9 dB limiter | FM-Data (9 dB) |
+|---|---|---|---|
+| 0 dB | 394 (L2) | 394 (L2) | 2,508 (L3) |
+| 5 dB | 2,364 (L5) | 2,364 (L5) | 6,197 (L6) |
+| 10 dB | 4,837 (L8) | 4,888 (L8) | 11,772 (L9) |
+| 15 dB | 5,527 (L9) | 7,286 (L10) | 17,764 (L11) |
+| 20 dB | 8,290 (L11) | 9,263 (L12) | 23,154 (L13) |
+| 25 dB | 9,263 (L12) | 11,053 (L13) | 28,310 (L14) |
+| 30 dB | 9,263 (L12) | **12,929 (L14)** | **28,351 (L14)** |
+
+Against VARA FM's published top rates (no VARA FM model runs in this simulator, so only
+the tops compare): **FM-Data 28,351 against wide 25,210 (1.12x); FM-Voice 12,929 against
+narrow 12,750 (1.01x) with the radio's limiter 9 dB above the average** (was 12,138,
+0.95x). Behind a hard 6 dB limiter FM-Voice tops at 9,263 (0.73x; was 8,628): the
+limiter's clipping leaves about 20 dB of signal to distortion, below what 256QAM needs,
+whatever the transmitter does (it clips after the radio's pre-emphasis). On FM the
+headroom is the operator's drive setting, and 3 dB less drive costs 3 dB of SNR that a
+fully quieted FM link (30 dB and up) does not miss: set the audio level so the radio's
+limiter has about 9 dB of headroom (its ALC / deviation limiter just not acting).
+The FM ladders (src/link/Ladder.cpp) take the thresholds measured here (FM-Voice: the
+6 dB column, so it stops at level 12; FM-Data: its own). Open: transmit power tilted
+towards the low carriers to even out the limiter's distortion after de-emphasis.
 
 ### Other HF profiles (`hf2300`, `hf500`, `hf-robust`)
 

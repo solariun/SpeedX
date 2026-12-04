@@ -226,7 +226,7 @@ int main() {
         bool whole[2] = {false, false};
         unsigned inc = 0, done = 0, resent[2] = {0, 0};
         for (int k = 0; k < 2; ++k) {
-            Pair p(9, "mid-moderate", 24, k == 0);
+            Pair p(12, "mid-moderate", 24, k == 0);
             std::mt19937 rng(24);
             const std::vector<std::vector<std::uint8_t> > a = datagrams(8000, 250, rng);
             std::string err;
@@ -237,11 +237,11 @@ int main() {
             resent[k] = p.e[0]->stats().slotsResent;
             if (k == 0) inc = p.e[0]->stats().increments, done = p.e[1]->stats().incrementsDecoded;
         }
-        char det[200];
-        std::snprintf(det, sizeof det, "with: %.0f s, %u increments sent, %u codewords completed by them; without: %.0f s, %u slots sent again", t[0], inc, done, t[1],
-                      resent[1]);
+        char det[240];
+        std::snprintf(det, sizeof det, "with: %.0f s, %u increments sent, %u codewords completed by them, %u slots sent again; without: %.0f s, %u slots sent again", t[0], inc,
+                      done, resent[0], t[1], resent[1]);
         check(whole[0] && whole[1] && done > 0 && t[0] <= t[1] * 1.05,
-              "9 dB, moderate fading, 8 kB: with incremental redundancy codewords are completed by increments, and no slower", det);
+              "12 dB, moderate fading, 8 kB: with incremental redundancy codewords are completed by increments, and no slower", det);
     }
     std::printf("\n%d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

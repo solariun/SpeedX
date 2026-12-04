@@ -27,6 +27,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 
 #include "Common.h"
 #include "Ldpc.h"
@@ -162,7 +164,7 @@ const Profile& hf2750() {
 }
 
 const Profile& fmVoice() {
-    static const Profile p = {48000, 640, 6, 32, 48, 48, 6, 11, "fm-voice", false};
+    static const Profile p = {48000, 640, 6, 34, 48, 48, 6, 11, "fm-voice", false};
     return p;
 }
 
@@ -218,7 +220,7 @@ const std::vector<Level>& levels() {
     static std::vector<Level> t;
     if (t.empty()) {
         const Level rows[] = {{2, 1, 1, 4, false, 64, "BPSK 1/4"},    {3, 2, 1, 3, false, 64, "QPSK 1/3"},    {4, 2, 1, 2, false, 64, "QPSK 1/2"},
-                              {5, 2, 2, 3, false, 64, "QPSK 2/3"},    {6, 2, 3, 4, false, 64, "QPSK 3/4"},    {7, 4, 1, 2, false, 256, "16QAM 1/2"},
+                              {5, 4, 1, 3, false, 64, "16QAM 1/3"},   {6, 4, 2, 5, false, 64, "16QAM 2/5"},    {7, 4, 1, 2, false, 256, "16QAM 1/2"},
                               {8, 4, 2, 3, false, 256, "16QAM 2/3"},  {9, 4, 3, 4, false, 256, "16QAM 3/4"},  {10, 6, 2, 3, false, 256, "64QAM 2/3"},
                               {11, 6, 3, 4, false, 256, "64QAM 3/4"}, {12, 6, 5, 6, true, 256, "64QAM 5/6"},  {13, 8, 3, 4, true, 256, "256QAM 3/4"},
                               {14, 8, 7, 8, true, 256, "256QAM 7/8"}};
@@ -584,14 +586,22 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
         const long start = s < p.headerSymbols ? hStart + static_cast<long>(s) * (cpN + N) + cpN : dataStart + static_cast<long>(s - p.headerSymbols) * (cp + N) + cp;
         carriersAt(z, start, s < p.headerSymbols ? boN : backoffFor(cp), Y[static_cast<std::size_t>(s)]);
     }
-    // per-symbol common phase (residual offset, phase noise) from all of the symbol's pilots against P2's channel
+    // per-symbol common phase (residual offset, phase noise) from all of the symbol's pilots against a tracked
+    // reference: per pilot carrier, the mean of its last value and the one before (after correction), P2 to begin
+    // with.  (Against P2 alone the estimate decorrelates within a second under fading and jitters symbol to
+    // symbol, which the per-carrier interpolation below cannot follow: 10 dB mid-latitude moderate, level 7
+    // from 44 % to 62 % of codewords.)
     std::vector<Cx> cpe(static_cast<std::size_t>(S), Cx(1, 0));
+    std::vector<Cx> ref(h2);
     for (int s = 0; s < S; ++s) {
         Cx t(0, 0);
         for (int c = 0; c < C; ++c)
-            if (isPilot(s, c, p.carriers)) t += Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)) * std::conj(h2[static_cast<std::size_t>(c)]);
+            if (isPilot(s, c, p.carriers)) t += Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c)) * std::conj(ref[static_cast<std::size_t>(c)]);
         cpe[static_cast<std::size_t>(s)] = std::abs(t) > 0 ? std::conj(t) / std::abs(t) : Cx(1, 0);
         for (int c = 0; c < C; ++c) Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] *= cpe[static_cast<std::size_t>(s)];
+        for (int c = 0; c < C; ++c)
+            if (isPilot(s, c, p.carriers))
+                ref[static_cast<std::size_t>(c)] = (ref[static_cast<std::size_t>(c)] + Y[static_cast<std::size_t>(s)][static_cast<std::size_t>(c)] * static_cast<double>(pilotValue(s, c))) * 0.5;
     }
     // channel: pilots, interpolated in time per carrier (P2 at s = -1 for every carriers), then in frequency
     std::vector<std::vector<Cx> > H(static_cast<std::size_t>(S), std::vector<Cx>(static_cast<std::size_t>(C), Cx(0, 0)));
@@ -695,6 +705,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
     const std::size_t step = interleaveStep(L);
     std::vector<float> cwLlr(static_cast<std::size_t>(n));
     const int K = code.infoBits();
+    std::vector<std::vector<float> > post(static_cast<std::size_t>(h.codewords));  // failed codewords' posterior LLRs
     for (int w = 0; w < h.codewords; ++w) {
         for (int i = 0; i < n; ++i) {
             const std::size_t idx = static_cast<std::size_t>(w) * static_cast<std::size_t>(n) + static_cast<std::size_t>(i);
@@ -707,7 +718,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
             out.codewords.push_back(cw);
             continue;
         }
-        code.decode(&cwLlr[0], static_cast<std::size_t>(n), info, 100, &cw.iterations);
+        code.decode(&cwLlr[0], static_cast<std::size_t>(n), info, 100, &cw.iterations, &post[static_cast<std::size_t>(w)]);
         std::vector<std::uint8_t> bytes(static_cast<std::size_t>(K / 8), 0);
         for (int b = 0; b < K; ++b) bytes[static_cast<std::size_t>(b / 8)] = static_cast<std::uint8_t>(bytes[static_cast<std::size_t>(b / 8)] | (info[static_cast<std::size_t>(b)] << (7 - b % 8)));
         std::uint32_t c = 0;
@@ -727,7 +738,9 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
         for (int pass = 0; pass < 2; ++pass) {
             int failed = 0, decoded = 0;
             for (std::size_t w = 0; w < out.codewords.size(); ++w) out.codewords[w].ok ? ++decoded : ++failed;
-            if (!failed || (!decoded && coded >= L)) break;
+            // a failed codeword's bits whose posterior is this sure count as known too (so a pass runs when none decoded)
+            const double sureLlr = 4.0;
+            if (!failed || (!decoded && coded >= L && sureLlr <= 0)) break;
             // the bits sent, where known
             std::vector<std::vector<std::uint8_t> > tx(static_cast<std::size_t>(h.codewords));
             for (int w = 0; w < h.codewords; ++w) {
@@ -749,7 +762,14 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
                 const std::size_t pos = (i * step) % L;
                 if (i < coded) {
                     const std::size_t w = i / static_cast<std::size_t>(n);
-                    if (!out.codewords[w].ok) continue;
+                    if (!out.codewords[w].ok) {  // a failed codeword: its bits the decoder is sure of
+                        const std::vector<float>& pw = post[w];
+                        const std::size_t t = i % static_cast<std::size_t>(n);
+                        if (sureLlr <= 0 || t >= pw.size() || std::fabs(pw[t]) < sureLlr) continue;
+                        kb[pos] = pw[t] < 0 ? 1 : 0;
+                        isK[pos] = 1;
+                        continue;
+                    }
                     kb[pos] = tx[w][i % static_cast<std::size_t>(n)];
                 } else {
                     kb[pos] = filler[i];
@@ -829,7 +849,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
                 }
                 std::vector<std::uint8_t> info;
                 Codeword again;
-                code.decode(&cwLlr[0], static_cast<std::size_t>(n), info, 100, &again.iterations);
+                code.decode(&cwLlr[0], static_cast<std::size_t>(n), info, 100, &again.iterations, &post[static_cast<std::size_t>(w)]);
                 std::vector<std::uint8_t> bytes(static_cast<std::size_t>(K / 8), 0);
                 for (int b = 0; b < K; ++b) bytes[static_cast<std::size_t>(b / 8)] = static_cast<std::uint8_t>(bytes[static_cast<std::size_t>(b / 8)] | (info[static_cast<std::size_t>(b)] << (7 - b % 8)));
                 std::uint32_t crc = 0;
@@ -845,7 +865,7 @@ bool Demodulator::Impl::decodeAt(const std::vector<Cx>& z, long p2Body, double o
                     cw.soft = cwLlr;  // (the better soft values, for IR-HARQ)
                 }
             }
-            if (!gained) break;
+            if (!gained && sureLlr <= 0) break;
         }
     }
     out.snrDb = 0;

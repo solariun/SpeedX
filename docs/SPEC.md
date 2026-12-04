@@ -146,7 +146,7 @@ prefixes, and the symbol counts of the header and the short burst:
 | `hf2300` | 48 000 | real audio | 960 | 50 Hz | 7 | 46 | 350 … 2600 Hz | 240 / 120 | 6 | 11 |
 | `hf500` | 48 000 | real audio | 960 | 50 Hz | 25 | 10 | 1250 … 1700 Hz | 240 / 120 | 36 | 66 |
 | `hf-robust` | 48 000 | real audio | 1920 | 25 Hz | 12 | 96 | 300 … 2675 Hz | 384 / 384 | 6 | 11 |
-| `fm-voice` | 48 000 | real audio | 640 | 75 Hz | 6 | 32 | 450 … 2775 Hz | 48 / 48 | 6 | 11 |
+| `fm-voice` | 48 000 | real audio | 640 | 75 Hz | 6 | 34 | 450 … 2925 Hz | 48 / 48 | 6 | 11 |
 | `fm-data` | 48 000 | real audio | 480 | 100 Hz | 3 | 55 | 300 … 5700 Hz | 48 / 48 | 6 | 11 |
 | `sdr-25` | 96 000 | complex | 240 | 400 Hz | 5 | 62 | +2000 … +26 400 Hz | 48 / 48 | 6 | 11 |
 | `sdr-50` | 144 000 | complex | 288 | 500 Hz | 6 | 100 | +3000 … +52 500 Hz | 72 / 72 | 6 | 11 |
@@ -389,8 +389,8 @@ none; to reproduce the sample vectors of Appendix C it must do exactly this.
 | 2 | BPSK | 1/4 | 64 | 4096 | 121 | normal |
 | 3 | QPSK | 1/3 | 64 | 3072 | 121 | normal |
 | 4 | QPSK | 1/2 | 64 | 2048 | 121 | normal |
-| 5 | QPSK | 2/3 | 64 | 1536 | 121 | normal |
-| 6 | QPSK | 3/4 | 64 | 1366 | 121 | normal |
+| 5 | 16QAM | 1/3 | 64 | 3072 | 121 | normal |
+| 6 | 16QAM | 2/5 | 64 | 2560 | 121 | normal |
 | 7 | 16QAM | 1/2 | 256 | 8192 | 505 | normal |
 | 8 | 16QAM | 2/3 | 256 | 6144 | 505 | normal |
 | 9 | 16QAM | 3/4 | 256 | 5462 | 505 | normal |
@@ -830,7 +830,7 @@ Printed by `bin/speedx-vectors tables`.
 | `hf2300` | 48000 | real audio | 960 | 50 | 7 | 46 | 350-2650 | 240 (5 ms) | 120 (2.5 ms) | 25 | 6 | 11 | 0.4750 |
 | `hf500` | 48000 | real audio | 960 | 50 | 25 | 10 | 1250-1750 | 240 (5 ms) | 120 (2.5 ms) | 25 | 36 | 66 | 2.6000 |
 | `hf-robust` | 48000 | real audio | 1920 | 25 | 12 | 96 | 300-2700 | 384 (8 ms) | 384 (8 ms) | 48 | 6 | 11 | 0.9120 |
-| `fm-voice` | 48000 | real audio | 640 | 75 | 6 | 32 | 450-2850 | 48 (1 ms) | 48 (1 ms) | 14.3333 | 6 | 11 | 0.2723 |
+| `fm-voice` | 48000 | real audio | 640 | 75 | 5 | 35 | 375-3000 | 48 (1 ms) | 48 (1 ms) | 14.3333 | 6 | 11 | 0.2723 |
 | `fm-data` | 48000 | real audio | 480 | 100 | 3 | 55 | 300-5800 | 48 (1 ms) | 48 (1 ms) | 11 | 6 | 11 | 0.2090 |
 | `sdr-25` | 96000 | complex (IQ) | 240 | 400 | 5 | 62 | 2000-26800 | 48 (0.5 ms) | 48 (0.5 ms) | 3 | 6 | 11 | 0.0570 |
 | `sdr-50` | 144000 | complex (IQ) | 288 | 500 | 6 | 100 | 3000-53000 | 72 (0.5 ms) | 72 (0.5 ms) | 2.5 | 6 | 11 | 0.0475 |
@@ -846,7 +846,7 @@ Symbol s counted from the first header symbol; the pattern repeats every 4 symbo
 | `hf2300` | 39 | 38 | 38 | 39 | 0,8,16,24,32,40,45 |
 | `hf500` | 7 | 7 | 7 | 7 | 0,8,9 |
 | `hf-robust` | 83 | 82 | 82 | 82 | 0,8,16,24,32,40,48,56,64,72,80,88,95 |
-| `fm-voice` | 27 | 26 | 26 | 26 | 0,8,16,24,31 |
+| `fm-voice` | 29 | 29 | 29 | 29 | 0,8,16,24,32,34 |
 | `fm-data` | 47 | 46 | 46 | 47 | 0,8,16,24,32,40,48,54 |
 | `sdr-25` | 53 | 52 | 52 | 53 | 0,8,16,24,32,40,48,56,61 |
 | `sdr-50` | 86 | 85 | 86 | 86 | 0,8,16,24,32,40,48,56,64,72,80,88,96,99 |
@@ -859,8 +859,8 @@ Symbol s counted from the first header symbol; the pattern repeats every 4 symbo
 | 2 | BPSK 1/4 | 1 | 1/4 | 64 | 1024 | 4096 | 121 | normal |
 | 3 | QPSK 1/3 | 2 | 1/3 | 64 | 1024 | 3072 | 121 | normal |
 | 4 | QPSK 1/2 | 2 | 1/2 | 64 | 1024 | 2048 | 121 | normal |
-| 5 | QPSK 2/3 | 2 | 2/3 | 64 | 1024 | 1536 | 121 | normal |
-| 6 | QPSK 3/4 | 2 | 3/4 | 64 | 1024 | 1366 | 121 | normal |
+| 5 | 16QAM 1/3 | 4 | 1/3 | 64 | 1024 | 3072 | 121 | normal |
+| 6 | 16QAM 2/5 | 4 | 2/5 | 64 | 1024 | 2560 | 121 | normal |
 | 7 | 16QAM 1/2 | 4 | 1/2 | 256 | 4096 | 8192 | 505 | normal |
 | 8 | 16QAM 2/3 | 4 | 2/3 | 256 | 4096 | 6144 | 505 | normal |
 | 9 | 16QAM 3/4 | 4 | 3/4 | 256 | 4096 | 5462 | 505 | normal |
@@ -880,7 +880,7 @@ Seconds for 1, 4 and 16 codewords, and the net rate at 16.
 | 3 | 1.0500 | 3.6000 | 13.7250 | 1128 |
 | 4 | 0.7750 | 2.4750 | 9.2250 | 1679 |
 | 5 | 0.6250 | 1.9000 | 6.9750 | 2221 |
-| 6 | 0.5750 | 1.7250 | 6.2250 | 2488 |
+| 6 | 0.5750 | 1.6250 | 5.8500 | 2648 |
 | 7 | 1.3500 | 4.7250 | 18.2250 | 3547 |
 | 8 | 1.0500 | 3.6000 | 13.7250 | 4710 |
 | 9 | 0.9750 | 3.2250 | 12.2250 | 5288 |
@@ -925,10 +925,10 @@ Index, kind and level, threshold (dB in 2.5 kHz), slots a codeword.
 
 * `hf2750`: 0 F0 -14 dB x1; 1 F1 -12 dB x1; 2 F2 -10 dB x1; 3 F3 -5 dB x1; 4 F4 -1.5 dB x1; 5 L3 1 dB x1; 6 L4 3 dB x1; 7 L5 5 dB x1; 8 L6 6 dB x1; 9 L7 8 dB x4; 10 L8 10 dB x4; 11 L9 12 dB x4; 12 L10 15 dB x4; 13 L11 18 dB x4; 14 L12 21 dB x4; 15 L13 25 dB x4; 16 L14 29 dB x4
 * `hf2300`: 0 L2 -1.7 dB x1; 1 L3 0.3 dB x1; 2 L4 2.3 dB x1; 3 L5 4.3 dB x1; 4 L6 5.3 dB x1; 5 L7 7.3 dB x4; 6 L8 9.3 dB x4; 7 L9 11.3 dB x4; 8 L10 14.3 dB x4; 9 L11 17.3 dB x4; 10 L12 20.3 dB x4; 11 L13 24.3 dB x4; 12 L14 28.3 dB x4
-* `hf500`: 0 L2 -3 dB x1; 1 L3 0 dB x1; 2 L4 0 dB x1; 3 L5 0 dB x1; 4 L6 0 dB x1; 5 L7 5 dB x4; 6 L8 5 dB x4; 7 L9 10 dB x4; 8 L10 10 dB x4; 9 L11 10 dB x4; 10 L12 15 dB x4; 11 L13 20 dB x4; 12 L14 20 dB x4
+* `hf500`: 0 L2 -3 dB x1; 1 L3 0 dB x1; 2 L4 0 dB x1; 3 L5 0 dB x1; 4 L6 5 dB x1; 5 L7 5 dB x4; 6 L8 5 dB x4; 7 L9 10 dB x4; 8 L10 10 dB x4; 9 L11 10 dB x4; 10 L12 15 dB x4; 11 L13 20 dB x4; 12 L14 20 dB x4
 * `hf-robust`: 0 L2 1.5 dB x1; 1 L3 3.5 dB x1; 2 L4 5.5 dB x1; 3 L5 7.5 dB x1; 4 L6 8.5 dB x1; 5 L7 10.5 dB x4; 6 L8 12.5 dB x4; 7 L9 14.5 dB x4; 8 L10 17.5 dB x4; 9 L11 20.5 dB x4; 10 L12 23.5 dB x4; 11 L13 27.5 dB x4; 12 L14 31.5 dB x4
-* `fm-voice`: 0 L2 0 dB x1; 1 L3 5 dB x1; 2 L4 5 dB x1; 3 L5 10 dB x1; 4 L6 10 dB x1; 5 L7 10 dB x4; 6 L8 10 dB x4; 7 L9 15 dB x4; 8 L10 20 dB x4; 9 L11 20 dB x4; 10 L12 25 dB x4
-* `fm-data`: 0 L2 0 dB x1; 1 L3 0 dB x1; 2 L4 5 dB x1; 3 L5 5 dB x1; 4 L6 5 dB x1; 5 L7 10 dB x4; 6 L8 10 dB x4; 7 L9 12 dB x4; 8 L10 15 dB x4; 9 L11 17 dB x4; 10 L12 20 dB x4; 11 L13 23 dB x4; 12 L14 25 dB x4
+* `fm-voice`: 0 L2 0 dB x1; 1 L3 5 dB x1; 2 L4 5 dB x1; 3 L5 5 dB x1; 4 L6 10 dB x1; 5 L7 10 dB x4; 6 L8 10 dB x4; 7 L9 15 dB x4; 8 L10 20 dB x4; 9 L11 20 dB x4; 10 L12 25 dB x4
+* `fm-data`: 0 L2 0 dB x1; 1 L3 0 dB x1; 2 L4 5 dB x1; 3 L5 5 dB x1; 4 L6 5 dB x1; 5 L7 10 dB x4; 6 L8 10 dB x4; 7 L9 10 dB x4; 8 L10 15 dB x4; 9 L11 15 dB x4; 10 L12 20 dB x4; 11 L13 20 dB x4; 12 L14 25 dB x4
 * `sdr-25 / sdr-50 / sdr-100`: 0 L2 0 dB x1; 1 L3 5 dB x1; 2 L4 5 dB x1; 3 L5 5 dB x1; 4 L6 5 dB x1; 5 L7 10 dB x4; 6 L8 10 dB x4; 7 L9 15 dB x4; 8 L10 15 dB x4; 9 L11 20 dB x4; 10 L12 20 dB x4; 11 L13 25 dB x4; 12 L14 25 dB x4
 
 ### txBits (generated)

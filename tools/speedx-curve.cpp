@@ -25,6 +25,7 @@
 //  bursts of about 0.5 s.
 //  A level F0..F4 is a floor level (src/speedx/Floor.h): bursts of as many
 //  codewords as fit in 6 s (at least one).
+//  SPEEDX_TRACE=1: one line a burst on stderr (found, header, codewords delivered).
 // ============================================================================
 #include <cmath>
 #include <cstdio>
@@ -216,12 +217,16 @@ int main(int argc, char** argv) {
                 got = demod.receive(ch.apply(x));
                 }
                 sent += count;
+                int hdr = 0, okHere = 0;
                 for (std::size_t g = 0; g < got.size(); ++g) {
                     if (!got[g].headerOk) continue;
+                    hdr = 1;
                     for (std::size_t i = 0; i < got[g].codewords.size() && i < cws.size(); ++i)
-                        delivered += got[g].codewords[i].ok && got[g].codewords[i].data == cws[i].data;
+                        okHere += got[g].codewords[i].ok && got[g].codewords[i].data == cws[i].data;
                     break;
                 }
+                delivered += okHere;
+                if (std::getenv("SPEEDX_TRACE")) std::fprintf(stderr, "  burst %d: found %d header %d delivered %d/%d\n", b, (int)got.size(), hdr, okHere, count);
             }
             const double share = sent ? static_cast<double>(delivered) / sent : 0;
             const double net = share * count * speedx::codewordCapacity(*l) * 8.0 / air;
