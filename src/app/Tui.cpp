@@ -95,8 +95,9 @@ std::string describeDatagram(const Datagram& d, const std::string& who) {
 
 }  // namespace
 
-int runTui(Settings& settings, const std::string& path) {
+int runTui(Settings& settings, const std::string& path, bool trueColor) {
     App app(gfx::theme("amber"));
+    app.setColorMode(trueColor ? gfx::ColorMode::TrueColor : gfx::ColorMode::Palette256);
     Inbox inbox;
     std::unique_ptr<sxlive::Station> station;
     std::unique_ptr<sxlink::KissTnc> tnc;

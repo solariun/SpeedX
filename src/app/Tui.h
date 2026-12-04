@@ -29,7 +29,7 @@
 
 namespace app {
 
-int runTui(Settings& settings, const std::string& path);
+int runTui(Settings& settings, const std::string& path, bool trueColor = true);
 
 }  // namespace app
 

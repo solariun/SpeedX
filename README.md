@@ -97,7 +97,8 @@ ACK gap, and serves KISS on TCP (`kiss_port`, default 8001 on 127.0.0.1) and, wi
 status line every 10 s shows the stations, their rate and SNR. Settings live in
 `~/.config/speedx/speedx.ini` (`speedx config` prints them, `--save` writes them,
 `speedx help` lists them); nothing is sent without a callsign. `--for SECONDS` stops it
-after a while. `--profile` picks the radio path: `hf2750` (SSB, the default), `fm-voice`
+after a while. `speedx tui` draws in 24-bit color; `--256` uses the xterm 256-color
+palette instead (older terminals, slow links). `--profile` picks the radio path: `hf2750` (SSB, the default), `fm-voice`
 (an FM radio's microphone and speaker) or `fm-data` (its 9600 data port); both stations
 must use the same one (`hf2300`, `hf500`, `hf-robust` too; `sdr-25`, `sdr-50`, `sdr-100`
 need a HackRF). PTT specs: `vox`, `rts:PORT`, `dtr:PORT`, `rtsdtr:PORT` (`:inv` to

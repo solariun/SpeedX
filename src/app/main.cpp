@@ -69,7 +69,9 @@ void usage() {
         "  speedx config [--key value]    print the settings in use (as INI)\n\n"
         "  --config PATH   settings file (default ~/.config/speedx/speedx.ini, or $SPEEDX_CONFIG)\n"
         "  --save          write the settings (file + command line) back to it\n"
-        "  --for SECONDS   run: stop after this long (default: until Ctrl-C)\n\nSettings:\n");
+        "  --for SECONDS   run: stop after this long (default: until Ctrl-C)\n"
+        "  -t, --truecolor tui: 24-bit colors (default)\n"
+        "  --256           tui: the xterm 256-color palette (older terminals, slow links)\n\nSettings:\n");
     std::size_t n = 0;
     const Key* k = keys(n);
     for (std::size_t i = 0; i < n; ++i) std::printf("  --%-15s %s (default \"%s\")\n", k[i].name, k[i].help, k[i].value);
@@ -204,11 +206,15 @@ int main(int argc, char** argv) {
     }
     const std::string cmd = argv[1];
     Settings line;
-    bool save = false;
+    bool save = false, trueColor = true;
     for (int i = 2; i < argc; ++i) {
         std::string a = argv[i];
         if (a == "--save") {
             save = true;
+            continue;
+        }
+        if (a == "-t" || a == "--truecolor" || a == "--256") {
+            trueColor = a != "--256";
             continue;
         }
         if (a.compare(0, 2, "--") == 0 && i + 1 < argc) {
@@ -258,7 +264,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (cmd == "run") return run(s, line.count("for") ? std::atof(line["for"].c_str()) : 0);
-    if (cmd == "tui") return runTui(s, path);
+    if (cmd == "tui") return runTui(s, path, trueColor);
     std::fprintf(stderr, "unknown command \"%s\" (speedx help)\n", cmd.c_str());
     return 2;
 }
