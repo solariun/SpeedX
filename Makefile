@@ -7,8 +7,17 @@
 #  make install    bin/speedx to $(PREFIX)/bin (default /usr/local)
 #  Variables: CXX, CXXFLAGS, PREFIX, GRAPHICX=path (default external/Graphicx:
 #  the TUI's widgets), AX25TK=path (default external/AX25Toolkit:
-#  only tests/test_ax25.cpp needs it; skipped when it is missing)
+#  only tests/test_ax25.cpp needs it; skipped when it is missing), UPDATE=0
+#  (do not fetch / update the git submodules first, which every make does)
 # ============================================================================
+# Submodules: `make` fetches / updates them (recursively) first; `make UPDATE=0` leaves them alone.
+UPDATE ?= 1
+ifeq ($(UPDATE),1)
+ifneq ($(wildcard .git),)
+SUBMODULES_UPDATED := $(shell git submodule sync --recursive >/dev/null 2>&1; git submodule update --init --recursive >/dev/null 2>&1 || echo "warning: git submodule update failed (offline?); building with the submodules as they are; UPDATE=0 skips this" >&2)
+endif
+endif
+
 GRAPHICX ?= external/Graphicx
 CXXFLAGS ?= -O2
 CXXFLAGS += -std=c++11 -Wall -Wextra -Wpedantic -MMD -MP -Isrc -pthread

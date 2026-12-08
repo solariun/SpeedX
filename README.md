@@ -58,7 +58,7 @@ make test
 ```
 
 `make` builds the libraries (`build/lib`), `bin/speedx` and the tools (`bin`);
-`make test` runs every test; `sudo make install` puts `speedx` in /usr/local/bin. AX25Toolkit is a submodule used only by `tests/test_ax25.cpp`.
+`make test` runs every test; `sudo make install` puts `speedx` in /usr/local/bin. AX25Toolkit is a submodule used only by `tests/test_ax25.cpp`. Every `make` first fetches / updates the submodules (`git submodule update --init --recursive`); `make UPDATE=0` skips that.
 
 ## On air: the speedx program
 
